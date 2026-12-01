@@ -15,13 +15,14 @@ const HELP = [
   "",
   "🧿 ꔷ ديبلاك + الوقت + الرسالة 🪐",
   "   ⤷ ديبلاك 50ث مرحبا  ⟶ ثابت كل 50 ثانية",
-  "   ⤷ ديبلاك 5ث 10ث مرحبا  ⟶ عشوائي بين 5-10 ثواني",
-  "   ⤷ ديبلاك 5د 10د مرحبا  ⟶ عشوائي بين 5-10 دقائق",
+  "   ⤷ ديبلاك 1ث 4ث مرحبا  ⟶ عشوائي بين 1-4 ثواني",
+  "   ⤷ ديبلاك 1د 2د مرحبا  ⟶ عشوائي بين دقيقة ودقيقتين",
   "   ⤷ ديبلاك ايقاف  ⟶ إيقافها ⛔",
   "",
   "👁️ ꔷ اسم + الاسم  ⟶ قفل اسم الجروب 🔒",
   "   ⤷ كل بوت في سطر: بوت 1 ياخذ الأول، بوت 2 الثاني...",
-  "👁️ ꔷ فتح اسم  ⟶ فك القفل 🔓",
+  "👁️ ꔷ فتح اسم  ⟶ فك القفل عن الكل 🔓",
+  "👁️ ꔷ فتح اسم 1  ⟶ فك القفل عن البوت 1 فقط 🔓",
   "",
   "🪐 ꔷ كنية + الكنية  ⟶ قفل كل الكنيات 🔒",
   "🪐 ꔷ فتح كنية  ⟶ فك قفل الكنيات 🔓",
@@ -212,8 +213,8 @@ function startDblack(acc, t, now) {
   if (!d || typeof d !== "object") return;
   const min = d.min || d.sec || 120, max = d.max || d.sec || 120;
   const next = () => {
-    const wait = min >= max ? min : (min + Math.floor(Math.random() * (max - min + 1)));
-    acc.timers["d" + t] = setTimeout(() => { say(acc, t, d.msg, 1500); next(); }, wait * 1000);
+    const wait = min >= max ? min * 1000 : Math.floor(min * 1000 + Math.random() * (max - min) * 1000);
+    acc.timers["d" + t] = setTimeout(() => { say(acc, t, d.msg, 500); next(); }, wait);
   };
   if (now) say(acc, t, d.msg);
   next();
@@ -379,17 +380,20 @@ async function handle(acc, ev) {
       min = max = toSec(parseInt(one[1], 10), one[2]);
       msg = (one[3] || "").trim();
     }
-    if (min < 5) min = 5;
-    if (max < 5) max = 5;
-    if (!msg) return say(acc, t, "اكتب الرسالة بعد الأمر، مثال: ديبلاك 5ث 10ث رسالتي");
+    if (min < 1) min = 1;
+    if (max < 1) max = 1;
+    if (!msg) return say(acc, t, "اكتب الرسالة بعد الأمر، مثال: ديبلاك 1د 2د رسالتي");
     acc.st.dblack[t] = { msg, min, max }; save(acc);
-    const gap = min === max ? "كل " + fmt(min) : "بين " + fmt(min) + " و " + fmt(max);
+    const gap = min === max ? "كل " + fmt(min) : "عشوائي بين " + fmt(min) + " و " + fmt(max);
     await say(acc, t, box("𝐃 𝐁𝐋𝐀𝐂𝐊", ["🪐✨ تم تشغيل ديبلاك بنجاح ✨🪐", "⏱️ الفاصل: " + gap, "💬 الرسالة: " + msg.slice(0, 40), "⛔ للإيقاف: ديبلاك ايقاف"]));
     return startDblack(acc, t, true);
   }
-  if (full === "فتح اسم") {
+  const mo = full.match(/^فتح اسم(?:\s+(\d+))?$/);
+  if (mo) {
+    const myN = parseInt((acc.file.match(/\d+/) || ["1"])[0], 10) || 1;
+    if (mo[1] && parseInt(mo[1], 10) !== myN) return;
     clear(acc, "n" + t); delete acc.st.name[t]; save(acc);
-    return say(acc, t, "تم فتح الاسم 🔓");
+    return say(acc, t, mo[1] ? "تم فتح اسم بوت " + myN + " 🔓" : "تم فتح الاسم 🔓");
   }
   if (full === "فتح كنية") {
     clear(acc, "k" + t); delete acc.st.nick[t]; save(acc);
