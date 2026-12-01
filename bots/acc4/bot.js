@@ -15,14 +15,12 @@ const HELP = [
   "",
   "🧿 ꔷ ديبلاك + الوقت + الرسالة 🪐",
   "   ⤷ ديبلاك 50ث مرحبا  ⟶ ثابت كل 50 ثانية",
-  "   ⤷ ديبلاك 1ث 4ث مرحبا  ⟶ عشوائي بين 1-4 ثواني",
-  "   ⤷ ديبلاك 1د 2د مرحبا  ⟶ عشوائي بين دقيقة ودقيقتين",
+  "   ⤷ ديبلاك 5ث 10ث مرحبا  ⟶ عشوائي بين 5-10 ثواني",
+  "   ⤷ ديبلاك 5د 10د مرحبا  ⟶ عشوائي بين 5-10 دقائق",
   "   ⤷ ديبلاك ايقاف  ⟶ إيقافها ⛔",
   "",
   "👁️ ꔷ اسم + الاسم  ⟶ قفل اسم الجروب 🔒",
-  "   ⤷ كل بوت في سطر: بوت 1 ياخذ الأول، بوت 2 الثاني...",
-  "👁️ ꔷ فتح اسم  ⟶ فك القفل عن الكل 🔓",
-  "👁️ ꔷ فتح اسم 1  ⟶ فك القفل عن البوت 1 فقط 🔓",
+  "👁️ ꔷ فتح اسم  ⟶ فك القفل 🔓",
   "",
   "🪐 ꔷ كنية + الكنية  ⟶ قفل كل الكنيات 🔒",
   "🪐 ꔷ فتح كنية  ⟶ فك قفل الكنيات 🔓",
@@ -37,11 +35,11 @@ const HELP = [
 ].join("\n");
 
 const sleep = ms => new Promise(r => setTimeout(r, ms));
-const fmt = s => s >= 60 ? (s / 60) + "د" : s + "ث";
-const box = (title, lines) => ["✦･ﾟ:*✦･ﾟ:* 👑 " + title + " 👑 *:･ﾟ✦*:･ﾟ✦", "", ...lines, "", "✦･ﾟ:*✦･ﾟ:*━━━━━━━━━━*:･ﾟ✦*:･ﾟ✦"].join("\n");
+// فاصل بين كل تغيير كنية: بين 5 و10 ثواني
+const nickGap = () => 5000 + Math.random() * 5000;
 const norm = s => (s || "").replace(/[\u200e\u200f\u202a-\u202e\u064B-\u0652\u0640]/g, "").replace(/[أإآ]/g, "ا").replace(/ى/g, "ي").replace(/ديبلاك/g, "دي بلاك").replace(/\s+/g, " ").trim();
 const log = (...a) => console.log(new Date().toLocaleTimeString(), ...a);
-process. on("uncaughtException", e => log("خطأ:", e.message));
+process.on("uncaughtException", e => log("خطأ:", e.message));
 process.on("unhandledRejection", e => log("خطأ:", e && e.message));
 
 const MQ = {};
@@ -131,13 +129,14 @@ const nickRaw = (acc, t, uid, nick) => new Promise(async res => {
   if (acc.blockUntil && Date.now() < acc.blockUntil) return res(false);
   const k = t + uid;
   acc.nc[k] = (acc.nc[k] || []).filter(x => Date.now() - x < 600000);
-  if (acc.nc[k].length >= 30) return res(false);
+  if (acc.nc[k].length >= 3) return res(false);
   acc.nc[k].push(Date.now());
   const errs = [];
   const fail = () => {
     const m = errs.join(" | ");
     log("nick err:", t, uid, m);
-    if (/1390008|too fast|blocked/i.test(m)) acc.blockUntil = Date.now() + 3 * 3600 * 1000;
+    // 3252001 = فيسبوك حظر مؤقت: نوقف 3 ساعات
+    if (/1390008|3252001|too fast|blocked/i.test(m)) acc.blockUntil = Date.now() + 3 * 3600 * 1000;
     if (!acc.nw[t]) { acc.nw[t] = 1; say(acc, t, "ما قدرت أغير الكنية ⚠️\n" + m); }
     res(false);
   };
@@ -153,6 +152,11 @@ const nickRaw = (acc, t, uid, nick) => new Promise(async res => {
     const body = JSON.stringify({ app_id: "2220391788200892", payload: JSON.stringify({ epoch_id: epoch, tasks: [task], version_id: "7158486590867448" }), request_id: ++reqN, type: 3 });
     const perr = await new Promise(r3 => c.publish("/ls_req", body, { qos: 1, retain: false }, e => r3(e || null)));
     if (!perr && (await waiter)) return res(true);
+    // تحقق فعلي: ممكن الكنية تغيرت لكن حدث التأكيد ما وصلش
+    if (!perr) {
+      const i = await getInfo(acc, t);
+      if (i && ((i.nicknames || {})[uid] || "") === nick) return res(true);
+    }
     errs.push(perr ? "mqtt: " + em(perr) : "mqtt: لم يصل تأكيد");
   } else errs.push("mqtt: لا يوجد اتصال");
   const e2 = await new Promise(r4 => {
@@ -167,7 +171,7 @@ const applyNicks = async (acc, t) => {
   for (const [uid, nick] of Object.entries(acc.st.nick[t] || {})) {
     if (!acc.st.nick[t]) break;
     await nickRaw(acc, t, uid, nick);
-    await sleep(1000);
+    await sleep(nickGap());
   }
 };
 const markSeen = (acc, t) => {
@@ -213,8 +217,8 @@ function startDblack(acc, t, now) {
   if (!d || typeof d !== "object") return;
   const min = d.min || d.sec || 120, max = d.max || d.sec || 120;
   const next = () => {
-    const wait = min >= max ? min * 1000 : Math.floor(min * 1000 + Math.random() * (max - min) * 1000);
-    acc.timers["d" + t] = setTimeout(() => { say(acc, t, d.msg, 500); next(); }, wait);
+    const wait = min >= max ? min : (min + Math.floor(Math.random() * (max - min + 1)));
+    acc.timers["d" + t] = setTimeout(() => { say(acc, t, d.msg, 1500); next(); }, wait * 1000);
   };
   if (now) say(acc, t, d.msg);
   next();
@@ -243,7 +247,8 @@ async function fixName(acc, t) {
 function startName(acc, t) {
   clear(acc, "n" + t);
   const next = () => {
-    const wait = 500 + Math.floor(Math.random() * 501);
+    // فحص كل 30-45 ثانية (بدل 2-4 ثواني) لتفادي الحظر
+    const wait = 30000 + Math.floor(Math.random() * 15001);
     acc.timers["n" + t] = setTimeout(async () => {
       if (acc.api && acc.st.name[t] && !(acc.fx && acc.fx[t])) {
         const i = await getInfo(acc, t);
@@ -258,7 +263,8 @@ function startNick(acc, t) {
   clear(acc, "k" + t);
   let busy = false;
   const next = () => {
-    const wait = 1000;
+    // فحص كل 30-45 ثانية (بدل 2-4 ثواني) لتفادي الحظر
+    const wait = 30000 + Math.floor(Math.random() * 15001);
     acc.timers["k" + t] = setTimeout(async () => {
       if (!busy && acc.api) {
         busy = true;
@@ -268,7 +274,7 @@ function startNick(acc, t) {
             if (!acc.st.nick[t]) break;
             if (((i.nicknames || {})[uid] || "") !== nick) {
               await nickRaw(acc, t, uid, nick);
-              await sleep(1000);
+              await sleep(nickGap());
             }
           }
         } catch {}
@@ -305,7 +311,7 @@ async function handle(acc, ev) {
     const m = acc.st.nick[t0];
     if (m && !mine && m[uid] !== undefined && m[uid] !== cur) {
       acc.nq = (acc.nq || Promise.resolve()).then(async () => {
-        await sleep(1000);
+        await sleep(nickGap());
         if (acc.st.nick[t0]) await nickRaw(acc, t0, uid, m[uid]);
       }).catch(() => {});
     }
@@ -350,7 +356,7 @@ async function handle(acc, ev) {
     say(acc, t, "جاري مسح الكنيات 🧹 (" + ids.length + " عضو)، ياخذ وقت لحماية الحساب");
     (async () => {
       let ok = 0;
-      for (const u of ids) { if (await nickRaw(acc, t, String(u), "")) ok++; await sleep(1500); }
+      for (const u of ids) { if (await nickRaw(acc, t, String(u), "")) ok++; await sleep(nickGap()); }
       say(acc, t, "تم مسح الكنيات ✅ (" + ok + "/" + ids.length + ")");
     })();
     return;
@@ -380,41 +386,26 @@ async function handle(acc, ev) {
       min = max = toSec(parseInt(one[1], 10), one[2]);
       msg = (one[3] || "").trim();
     }
-    if (min < 1) min = 1;
-    if (max < 1) max = 1;
-    if (!msg) return say(acc, t, "اكتب الرسالة بعد الأمر، مثال: ديبلاك 1د 2د رسالتي");
+    if (min < 5) min = 5;
+    if (max < 5) max = 5;
+    if (!msg) return say(acc, t, "اكتب الرسالة بعد الأمر، مثال: ديبلاك 5ث 10ث رسالتي");
     acc.st.dblack[t] = { msg, min, max }; save(acc);
-    const gap = min === max ? "كل " + fmt(min) : "عشوائي بين " + fmt(min) + " و " + fmt(max);
-    await say(acc, t, box("𝐃 𝐁𝐋𝐀𝐂𝐊", ["🪐✨ تم تشغيل ديبلاك بنجاح ✨🪐", "⏱️ الفاصل: " + gap, "💬 الرسالة: " + msg.slice(0, 40), "⛔ للإيقاف: ديبلاك ايقاف"]));
+    await say(acc, t, "تم تشغيل ديبلاك 🪐");
     return startDblack(acc, t, true);
   }
-  const mo = full.match(/^فتح اسم(?:\s+(\d+))?$/);
-  if (mo) {
-    const myN = parseInt((acc.file.match(/\d+/) || ["1"])[0], 10) || 1;
-    if (mo[1] && parseInt(mo[1], 10) !== myN) return;
+  if (full === "فتح اسم") {
     clear(acc, "n" + t); delete acc.st.name[t]; save(acc);
-    return say(acc, t, mo[1] ? "تم فتح اسم بوت " + myN + " 🔓" : "تم فتح الاسم 🔓");
+    return say(acc, t, "تم فتح الاسم 🔓");
   }
   if (full === "فتح كنية") {
     clear(acc, "k" + t); delete acc.st.nick[t]; save(acc);
     return say(acc, t, "تم فتح الكنيات 🔓");
   }
   if (c === "اسم" && arg) {
-    const myN = parseInt((acc.file.match(/\d+/) || ["1"])[0], 10) || 1;
-    const body = raw.replace(/^\S+\s*/, "");
-    const mn = body.match(/^(\d{1,2})\s+([\s\S]+)$/);
-    let name;
-    if (mn) {
-      if (parseInt(mn[1], 10) !== myN) return;
-      name = mn[2].trim();
-    } else {
-      const list = body.split(/\n|\|/).map(s => s.trim()).filter(Boolean);
-      name = list[myN - 1] || list[0];
-    }
-    const r = await setNameV(acc, t, name);
+    const r = await setNameV(acc, t, arg);
     if (!r.ok) return say(acc, t, "ما قدرت أغير الاسم ⚠️\n" + r.err);
-    acc.st.name[t] = name; save(acc); startName(acc, t);
-    return say(acc, t, box("𝐍𝐀𝐌𝐄 𝐋𝐎𝐂𝐊", ["🔒✨ تم غلق اسم الغروب ✨🔒", "📛 الاسم: " + name, "⏱️ الفاصل: 0.5 - 1 ث", "🔓 للفتح: فتح اسم"]));
+    acc.st.name[t] = arg; save(acc); startName(acc, t);
+    return say(acc, t, "تم قفل الاسم 🔒");
   }
   if (c === "كنية") {
     const i = await getInfo(acc, t);
@@ -424,10 +415,14 @@ async function handle(acc, ev) {
     if (!i && !arg) return say(acc, t, "اكتب الكنية بعد الأمر، مثال: كنية سلام");
     const map = {};
     for (const u of ids) map[String(u)] = arg || cur[u] || "";
-    acc.st.nick[t] = map; save(acc); startNick(acc, t);
+    acc.st.nick[t] = map; save(acc);
     acc.nw = acc.nw || {}; acc.nw[t] = 0; acc.nc = {};
+    // نبعث رسالة التأكيد أولاً (باش المحادثة تتسجل عند فيسبوك) ثم نبدأ تغيير الكنيات
+    await say(acc, t, "تم قفل الكنيات 🔒 (" + ids.length + " عضو)");
+    await sleep(5000);
+    startNick(acc, t);
     if (!i) applyNicks(acc, t);
-    return say(acc, t, box("𝐍𝐈𝐂𝐊 𝐋𝐎𝐂𝐊", ["🔒✨ تم غلق الكنيات ✨🔒", "👥 عدد الأعضاء: " + ids.length, "⏱️ الفاصل: 1 ث", "🔓 للفتح: فتح كنية"]));
+    return;
   }
 }
 
