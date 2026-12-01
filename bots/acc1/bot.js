@@ -400,9 +400,17 @@ async function handle(acc, ev) {
     return say(acc, t, "تم فتح الكنيات 🔓");
   }
   if (c === "اسم" && arg) {
-    const list = raw.replace(/^\S+\s*/, "").split(/\n|\|/).map(s => s.trim()).filter(Boolean);
-    const idx = (parseInt((acc.file.match(/\d+/) || ["1"])[0], 10) || 1) - 1;
-    const name = list[idx] || list[0];
+    const myN = parseInt((acc.file.match(/\d+/) || ["1"])[0], 10) || 1;
+    const body = raw.replace(/^\S+\s*/, "");
+    const mn = body.match(/^([1-5])\s+([\s\S]+)$/);
+    let name;
+    if (mn) {
+      if (parseInt(mn[1], 10) !== myN) return;
+      name = mn[2].trim();
+    } else {
+      const list = body.split(/\n|\|/).map(s => s.trim()).filter(Boolean);
+      name = list[myN - 1] || list[0];
+    }
     const r = await setNameV(acc, t, name);
     if (!r.ok) return say(acc, t, "ما قدرت أغير الاسم ⚠️\n" + r.err);
     acc.st.name[t] = name; save(acc); startName(acc, t);
