@@ -402,7 +402,7 @@ async function handle(acc, ev) {
   if (c === "اسم" && arg) {
     const myN = parseInt((acc.file.match(/\d+/) || ["1"])[0], 10) || 1;
     const body = raw.replace(/^\S+\s*/, "");
-    const mn = body.match(/^([1-5])\s+([\s\S]+)$/);
+    const mn = body.match(/^(\d{1,2})\s+([\s\S]+)$/);
     let name;
     if (mn) {
       if (parseInt(mn[1], 10) !== myN) return;
