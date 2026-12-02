@@ -140,16 +140,17 @@ const setNameV = async (acc, t, name) => {
 };
 const NICKWAIT = {};
 const nickRaw = (acc, t, uid, nick) => new Promise(async res => {
-  acc.nw = acc.nw || {}; acc.nc = acc.nc || {};
-  if (acc.blockUntil && Date.now() < acc.blockUntil) return res(false);
+  acc.nw = acc.nw || {}; acc.nc = acc.nc || {}; acc.lastNE = "";
+  if (acc.blockUntil && Date.now() < acc.blockUntil) { acc.lastNE = "موقوف مؤقتاً (حماية من الحظر)"; return res(false); }
   const k = t + uid;
   acc.nc[k] = (acc.nc[k] || []).filter(x => Date.now() - x < 600000);
-  if (acc.nc[k].length >= 30) return res(false);
+  if (acc.nc[k].length >= 30) { acc.lastNE = "كثرة المحاولات (الحد 30 كل 10 دقائق)"; return res(false); }
   acc.nc[k].push(Date.now());
   const errs = [];
   const fail = () => {
     const m = errs.join(" | ");
     log("nick err:", t, uid, m);
+    acc.lastNE = m;
     // 3252001 = فيسبوك حظر مؤقت لتغيير الكنيات: نوقف 3 ساعات
     if (/1390008|3252001|too fast|blocked/i.test(m)) acc.blockUntil = Date.now() + 3 * 3600 * 1000;
     if (!acc.nw[t]) { acc.nw[t] = 1; say(acc, t, "ما قدرت أغير الكنية ⚠️\n" + m); }
@@ -171,8 +172,12 @@ const nickRaw = (acc, t, uid, nick) => new Promise(async res => {
     if (!perr && (await waiter)) { log("nick ok (event/" + src + "):", t, uid); return res(true); }
     // تحقق فعلي: ممكن الكنية تغيرت لكن حدث التأكيد ما وصلش
     if (!perr) {
-      const i = await getInfo(acc, t);
-      if (i && nickOf(i, uid) === nick) { log("nick ok (verify/" + src + "):", t, uid); return res(true); }
+      // فيسبوك أحياناً يطبّق التغيير متأخراً: نتحقق مرتين (الآن وبعد 8 ثواني) قبل ما نعلن الفشل
+      for (const d of [0, 8000]) {
+        if (d) await sleep(d);
+        const i = await getInfo(acc, t);
+        if (i && nickOf(i, uid) === nick) { log("nick ok (verify/" + src + "):", t, uid); return res(true); }
+      }
     }
     errs.push(perr ? "mqtt: " + em(perr) : "mqtt: لم يصل تأكيد");
   } else errs.push("mqtt: لا يوجد اتصال");
@@ -186,12 +191,17 @@ const nickRaw = (acc, t, uid, nick) => new Promise(async res => {
 });
 const applyNicks = async (acc, t) => {
   acc.cool = acc.cool || {};
+  const info = await getInfo(acc, t);
+  let ok = 0, bad = 0, err = "";
   for (const [uid, nick] of Object.entries(acc.st.nick[t] || {})) {
     if (!acc.st.nick[t]) break;
-    const ok = await nickRaw(acc, t, uid, nick);
-    acc.cool[t + uid] = Date.now() + (ok ? 60000 : 300000);
+    if (info && nickOf(info, uid) === nick) { ok++; continue; }
+    const r = await nickRaw(acc, t, uid, nick);
+    if (r) ok++; else { bad++; if (!err) err = acc.lastNE || ""; }
+    acc.cool[t + uid] = Date.now() + (r ? 60000 : 300000);
     await sleep(nickGap());
   }
+  return { ok, bad, err };
 };
 const markSeen = (acc, t) => {
   const api = acc.api, cb = e => { if (e) log("seen err:", e.message || e); };
@@ -403,8 +413,7 @@ async function handle(acc, ev) {
     clear(acc, "k" + t); delete acc.st.nick[t]; save(acc);
     const i = await getInfo(acc, t);
     let ids = (i && i.participantIDs) || (ev.participantIDs || []).map(String);
-    const cur = (i && i.nicknames) || {};
-    if (i) ids = ids.filter(u => cur[u]);
+    if (i) ids = ids.filter(u => nickOf(i, u));
     if (!ids.length) return say(acc, t, i ? "ما فيه كنيات لمسحها ✅" : "ما قدرت أعرف أعضاء الجروب ⚠️\n" + ((acc.lastIE && acc.lastIE[t]) || ""));
     acc.nw = acc.nw || {}; acc.nw[t] = 0; acc.nc = {};
     say(acc, t, "جاري مسح الكنيات 🧹 (" + ids.length + " عضو)، ياخذ وقت لحماية الحساب");
@@ -479,19 +488,20 @@ async function handle(acc, ev) {
   if (c === "كنية") {
     if (acc.blockUntil && Date.now() < acc.blockUntil) return say(acc, t, "⛔ الكنيات موقوفة مؤقتاً لحماية الحساب من حظر فيسبوك. باقي حوالي " + Math.ceil((acc.blockUntil - Date.now()) / 60000) + " دقيقة");
     const i = await getInfo(acc, t);
-    let ids = i && i.participantIDs, cur = (i && i.nicknames) || {};
+    let ids = i && i.participantIDs;
     if (!ids || !ids.length) ids = (ev.participantIDs || []).map(String);
     if (!ids.length) return say(acc, t, "ما قدرت أعرف أعضاء الجروب ⚠️\n" + ((acc.lastIE && acc.lastIE[t]) || ""));
     if (!i && !arg) return say(acc, t, "اكتب الكنية بعد الأمر، مثال: كنية سلام");
     const map = {};
-    for (const u of ids) map[String(u)] = arg || cur[u] || "";
+    for (const u of ids) map[String(u)] = arg || nickOf(i, u) || "";
     acc.st.nick[t] = map; save(acc);
     acc.nw = acc.nw || {}; acc.nw[t] = 0; acc.nc = {}; acc.cool = {};
     // نبعث رسالة التأكيد أولاً (باش فيسبوك يسجّل المحادثة) ثم نبدأ تغيير الكنيات
     await say(acc, t, box("𝐍𝐈𝐂𝐊 𝐋𝐎𝐂𝐊", ["🔒✨ تم غلق الكنيات ✨🔒", "👥 عدد الأعضاء: " + ids.length, "⏱️ الفاصل: 3 - 5 ث", "🔓 للفتح: فتح كنية"]));
     await sleep(3000);
+    const r = await applyNicks(acc, t);
     startNick(acc, t);
-    if (!i) applyNicks(acc, t);
+    if (acc.st.nick[t]) say(acc, t, "📊 النتيجة: ✅ " + r.ok + " من " + (r.ok + r.bad) + (r.bad ? "\n⚠️ فشل " + r.bad + " — السبب: " + (r.err || "غير معروف") : ""), 1500);
     return;
   }
 }
