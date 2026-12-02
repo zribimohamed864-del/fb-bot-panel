@@ -31,7 +31,7 @@ const HELP = [
   "👑 ꔷ ملك  ⟶ رد على رسالة شخص ليصير أدمن في البوت",
   "🚪 ꔷ سحب ملك  ⟶ رد على رسالته لسحب صلاحياته",
   "📊 ꔷ حالة  ⟶ يعرض الحسابات الشغالة",
-  "🗑️ ꔷ مسح  ⟶ رد على رسالة البوت لحذفها",
+  "🗑️ ꔷ مسح  ⟶ رد على رسالة البوت لحذفها (أو تفاعل عليها بقلب ❤️)",
   "",
   "✦･ﾟ:*✦･ﾟ:*━━━━━━━━━━*:･ﾟ✦*:･ﾟ✦",
 ].join("\n");
@@ -140,7 +140,7 @@ const nickRaw = (acc, t, uid, nick) => new Promise(async res => {
     const m = errs.join(" | ");
     log("nick err:", t, uid, m);
     // 3252001 = فيسبوك حظر مؤقت لتغيير الكنيات: نوقف 3 ساعات
-    if (/1390008|3252001|too fast|blocked/i.test(m)) acc.blockUntil = Date.now() + 3 * 3600 * 1000;
+    if (/1390008|3252001|too fast|blocked|doesn't exist/i.test(m)) acc.blockUntil = Date.now() + 3 * 3600 * 1000;
     if (!acc.nw[t]) { acc.nw[t] = 1; say(acc, t, "ما قدرت أغير الكنية ⚠️\n" + m); }
     res(false);
   };
@@ -188,7 +188,18 @@ const say = (acc, t, text, ms = 3000) => new Promise(res => {
   try { const m = typing(acc, t, true); if (!acc.tm) { acc.tm = 1; log("typing mode:", m); } } catch (e) { log("typing err:", e.message); }
   setTimeout(() => {
     try { typing(acc, t, false); } catch {}
-    try { acc.api.sendMessage(text, t, () => res()); } catch { res(); }
+    try {
+      acc.api.sendMessage(text, t, (e, info) => {
+        try {
+          if (info && info.messageID) {
+            acc.sent = acc.sent || new Set();
+            acc.sent.add(String(info.messageID));
+            if (acc.sent.size > 500) acc.sent.delete(acc.sent.values().next().value);
+          }
+        } catch {}
+        res();
+      });
+    } catch { res(); }
   }, ms);
 });
 const getInfo = (acc, t) => new Promise(r => {
@@ -319,6 +330,24 @@ async function handle(acc, ev) {
         await sleep(nickGap());
         if (acc.st.nick[t0]) await nickRaw(acc, t0, uid, m[uid]);
       }).catch(() => {});
+    }
+    return;
+  }
+  if (ev.type === "message_reaction") {
+    const ids = [ev.userID, ev.senderID].filter(Boolean).map(String);
+    const rx = String(ev.reaction || "").replace(/\uFE0F/g, "");
+    log("reaction:", rx, "user:", ev.userID, "sender:", ev.senderID, "action:", ev.action);
+    if (ev.action === "remove" || !ids.some(x => ADMINS.includes(x))) return;
+    if (rx !== "❤" && rx !== "♥") return;
+    const botId = String(acc.api.getCurrentUserID());
+    const mid = String(ev.messageID);
+    if ((acc.sent && acc.sent.has(mid)) || ids.includes(botId)) {
+      try {
+        acc.api.unsendMessage(mid, e => {
+          if (e) log("unsend err:", em(e));
+          else if (acc.sent) acc.sent.delete(mid);
+        });
+      } catch (e) { log("unsend err:", e.message); }
     }
     return;
   }
