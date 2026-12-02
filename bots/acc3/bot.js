@@ -31,7 +31,7 @@ const HELP = [
   "👑 ꔷ ملك  ⟶ رد على رسالة شخص ليصير أدمن في البوت",
   "🚪 ꔷ سحب ملك  ⟶ رد على رسالته لسحب صلاحياته",
   "📊 ꔷ حالة  ⟶ يعرض الحسابات الشغالة",
-  "🗑️ ꔷ مسح  ⟶ رد على رسالة البوت لحذفها (أو تفاعل عليها بقلب ❤️)",
+  "🗑️ ꔷ تفاعل بقلب ❤️ على رسالة البوت  ⟶ يحذفها",
   "",
   "✦･ﾟ:*✦･ﾟ:*━━━━━━━━━━*:･ﾟ✦*:･ﾟ✦",
 ].join("\n");
@@ -39,6 +39,17 @@ const HELP = [
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 // فاصل بين كل تغيير كنية: بين 3 و5 ثواني
 const nickGap = () => 3000 + Math.random() * 2000;
+// يقرأ كنية عضو من معلومات الجروب (يدعم أكثر من شكل للبيانات)
+const nickOf = (i, uid) => {
+  if (!i) return null;
+  const n = i.nicknames;
+  if (Array.isArray(n)) {
+    const f = n.find(x => x && String(x.userID || x.participant_id || x.id) === String(uid));
+    return f ? (f.nickname || "") : "";
+  }
+  if (n && typeof n === "object") return n[uid] || "";
+  return "";
+};
 const fmt = s => s >= 60 ? (s / 60) + "د" : s + "ث";
 const box = (title, lines) => ["✦･ﾟ:*✦･ﾟ:* 👑 " + title + " 👑 *:･ﾟ✦*:･ﾟ✦", "", ...lines, "", "✦･ﾟ:*✦･ﾟ:*━━━━━━━━━━*:･ﾟ✦*:･ﾟ✦"].join("\n");
 const norm = s => (s || "").replace(/[\u200e\u200f\u202a-\u202e\u064B-\u0652\u0640]/g, "").replace(/[أإآ]/g, "ا").replace(/ى/g, "ي").replace(/ديبلاك/g, "دي بلاك").replace(/\s+/g, " ").trim();
@@ -140,11 +151,13 @@ const nickRaw = (acc, t, uid, nick) => new Promise(async res => {
     const m = errs.join(" | ");
     log("nick err:", t, uid, m);
     // 3252001 = فيسبوك حظر مؤقت لتغيير الكنيات: نوقف 3 ساعات
-    if (/1390008|3252001|too fast|blocked|doesn't exist/i.test(m)) acc.blockUntil = Date.now() + 3 * 3600 * 1000;
+    if (/1390008|3252001|too fast|blocked/i.test(m)) acc.blockUntil = Date.now() + 3 * 3600 * 1000;
     if (!acc.nw[t]) { acc.nw[t] = 1; say(acc, t, "ما قدرت أغير الكنية ⚠️\n" + m); }
     res(false);
   };
-  const c = (acc.api.__ctx && acc.api.__ctx.mqttClient) || MQ[String(acc.api.getCurrentUserID())] || MQ.last;
+  let c = acc.api.__ctx && acc.api.__ctx.mqttClient, src = "ctx";
+  if (!c) { c = MQ[String(acc.api.getCurrentUserID())]; src = "uid"; }
+  if (!c && Object.keys(accs).length <= 1) { c = MQ.last; src = "last"; }
   if (c && typeof c.publish === "function") {
     const key = acc.file + k;
     const waiter = new Promise(r2 => {
@@ -155,11 +168,11 @@ const nickRaw = (acc, t, uid, nick) => new Promise(async res => {
     const epoch = parseInt(String((BigInt(Date.now()) << 22n) + BigInt(Math.floor(Math.random() * 4194303))));
     const body = JSON.stringify({ app_id: "2220391788200892", payload: JSON.stringify({ epoch_id: epoch, tasks: [task], version_id: "7158486590867448" }), request_id: ++reqN, type: 3 });
     const perr = await new Promise(r3 => c.publish("/ls_req", body, { qos: 1, retain: false }, e => r3(e || null)));
-    if (!perr && (await waiter)) return res(true);
+    if (!perr && (await waiter)) { log("nick ok (event/" + src + "):", t, uid); return res(true); }
     // تحقق فعلي: ممكن الكنية تغيرت لكن حدث التأكيد ما وصلش
     if (!perr) {
       const i = await getInfo(acc, t);
-      if (i && ((i.nicknames || {})[uid] || "") === nick) return res(true);
+      if (i && nickOf(i, uid) === nick) { log("nick ok (verify/" + src + "):", t, uid); return res(true); }
     }
     errs.push(perr ? "mqtt: " + em(perr) : "mqtt: لم يصل تأكيد");
   } else errs.push("mqtt: لا يوجد اتصال");
@@ -167,14 +180,16 @@ const nickRaw = (acc, t, uid, nick) => new Promise(async res => {
     const to = setTimeout(() => r4("انتهت المهلة"), 12000);
     try { acc.api.changeNickname(nick, t, uid, e => { clearTimeout(to); r4(e || null); }); } catch (e) { clearTimeout(to); r4(e); }
   });
-  if (!e2) return res(true);
+  if (!e2) { log("nick ok (api):", t, uid); return res(true); }
   errs.push("api: " + em(e2));
   fail();
 });
 const applyNicks = async (acc, t) => {
+  acc.cool = acc.cool || {};
   for (const [uid, nick] of Object.entries(acc.st.nick[t] || {})) {
     if (!acc.st.nick[t]) break;
-    await nickRaw(acc, t, uid, nick);
+    const ok = await nickRaw(acc, t, uid, nick);
+    acc.cool[t + uid] = Date.now() + (ok ? 60000 : 300000);
     await sleep(nickGap());
   }
 };
@@ -261,10 +276,14 @@ async function fixName(acc, t) {
 }
 function startName(acc, t) {
   clear(acc, "n" + t);
+  acc.gen = acc.gen || {};
+  const my = acc.gen["n" + t] = (acc.gen["n" + t] || 0) + 1;
   const next = () => {
+    if (acc.gen["n" + t] !== my || !acc.st.name[t]) return;
     // فحص الاسم كل 2-4 ثواني، وإذا ما تغير ما يصير شيء
     const wait = 2000 + Math.floor(Math.random() * 2001);
     acc.timers["n" + t] = setTimeout(async () => {
+      if (acc.gen["n" + t] !== my) return;
       if (acc.api && acc.st.name[t] && !(acc.fx && acc.fx[t])) {
         const i = await getInfo(acc, t);
         if (i && i.threadName !== acc.st.name[t]) fixName(acc, t);
@@ -276,22 +295,28 @@ function startName(acc, t) {
 }
 function startNick(acc, t) {
   clear(acc, "k" + t);
+  acc.gen = acc.gen || {}; acc.cool = acc.cool || {};
+  const my = acc.gen["k" + t] = (acc.gen["k" + t] || 0) + 1;
   let busy = false;
   const next = () => {
+    if (acc.gen["k" + t] !== my || !acc.st.nick[t]) return;
     // فحص الكنيات كل 5-10 ثواني، وإذا ما تغيرت ما يصير شيء
     const wait = 5000 + Math.floor(Math.random() * 5001);
     acc.timers["k" + t] = setTimeout(async () => {
+      if (acc.gen["k" + t] !== my) return;
       // إذا الحساب موقوف مؤقتاً (حظر)، ما نفحص
       if (!busy && acc.api && !(acc.blockUntil && Date.now() < acc.blockUntil)) {
         busy = true;
         try {
           const i = await getInfo(acc, t);
+          if (i && !acc.nd) { acc.nd = 1; log("thread info keys:", Object.keys(i).join(","), "| nicknames:", JSON.stringify(i.nicknames).slice(0, 150)); }
           if (i) for (const [uid, nick] of Object.entries(acc.st.nick[t] || {})) {
-            if (!acc.st.nick[t]) break;
-            if (((i.nicknames || {})[uid] || "") !== nick) {
-              await nickRaw(acc, t, uid, nick);
-              await sleep(nickGap());
-            }
+            if (acc.gen["k" + t] !== my || !acc.st.nick[t]) break;
+            if (nickOf(i, uid) === nick) continue;
+            if ((acc.cool[t + uid] || 0) > Date.now()) continue;
+            const ok = await nickRaw(acc, t, uid, nick);
+            acc.cool[t + uid] = Date.now() + (ok ? 60000 : 300000);
+            await sleep(nickGap());
           }
         } catch {}
         busy = false;
@@ -360,11 +385,6 @@ async function handle(acc, ev) {
   const [cmd, ...rest] = raw.split(/\s+/);
   const c = norm(cmd), arg = rest.join(" ");
 
-  if (full === "مسح") {
-    const r = ev.messageReply;
-    if (r && String(r.senderID) === String(acc.api.getCurrentUserID())) acc.api.unsendMessage(r.messageID, () => {});
-    return;
-  }
   if (full === "ملك" || full === "سحب ملك") {
     if (String(ev.senderID) !== OWNER) return;
     const r = ev.messageReply;
@@ -457,6 +477,7 @@ async function handle(acc, ev) {
     return say(acc, t, box("𝐍𝐀𝐌𝐄 𝐋𝐎𝐂𝐊", ["🔒✨ تم غلق اسم الغروب ✨🔒", "📛 الاسم: " + name, "⏱️ الفاصل: 2 - 4 ث", "🔓 للفتح: فتح اسم"]));
   }
   if (c === "كنية") {
+    if (acc.blockUntil && Date.now() < acc.blockUntil) return say(acc, t, "⛔ الكنيات موقوفة مؤقتاً لحماية الحساب من حظر فيسبوك. باقي حوالي " + Math.ceil((acc.blockUntil - Date.now()) / 60000) + " دقيقة");
     const i = await getInfo(acc, t);
     let ids = i && i.participantIDs, cur = (i && i.nicknames) || {};
     if (!ids || !ids.length) ids = (ev.participantIDs || []).map(String);
@@ -465,7 +486,7 @@ async function handle(acc, ev) {
     const map = {};
     for (const u of ids) map[String(u)] = arg || cur[u] || "";
     acc.st.nick[t] = map; save(acc);
-    acc.nw = acc.nw || {}; acc.nw[t] = 0; acc.nc = {};
+    acc.nw = acc.nw || {}; acc.nw[t] = 0; acc.nc = {}; acc.cool = {};
     // نبعث رسالة التأكيد أولاً (باش فيسبوك يسجّل المحادثة) ثم نبدأ تغيير الكنيات
     await say(acc, t, box("𝐍𝐈𝐂𝐊 𝐋𝐎𝐂𝐊", ["🔒✨ تم غلق الكنيات ✨🔒", "👥 عدد الأعضاء: " + ids.length, "⏱️ الفاصل: 3 - 5 ث", "🔓 للفتح: فتح كنية"]));
     await sleep(3000);
