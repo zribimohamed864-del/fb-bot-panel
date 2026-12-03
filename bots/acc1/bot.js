@@ -146,42 +146,63 @@ const ownMqtt = acc => {
   if (!c && Object.keys(accs).length <= 1) c = MQ.last;
   return c && typeof c.publish === "function" ? c : null;
 };
-// يرسل أمر تغيير الكنية عبر MQTT. int = أرقام صحيحة (كما يرسلها ماسنجر) | str = نصوص
-const nickMqtt = (acc, t, uid, nick, mode) => new Promise(res => {
+// صيغ أمر الكنية (app_id + version_id). فيسبوك يغيّر version_id من وقت لآخر، فنجرّب أكثر من صيغة ونحفظ اللي تخدم
+const NICKCFGS = [
+  { name: "new", app: "2220391788200892", ver: "25399313359669428" },
+  { name: "web", app: "772021112871879", ver: "25399313359669428" },
+  { name: "old", app: "2220391788200892", ver: "7158486590867448" },
+];
+let GOODCFG = null;
+// يرسل أمر تغيير الكنية عبر MQTT وينتظر رد فيسبوك (/ls_resp) حتى 5 ثواني
+const nickMqtt = (acc, t, uid, nick, cfg) => new Promise(res => {
   const c = ownMqtt(acc);
-  if (!c) return res("لا يوجد اتصال MQTT");
-  const digits = /^\d+$/.test(String(t)) && /^\d+$/.test(String(uid));
-  const inner = mode === "int" && digits
-    ? '{"thread_key":' + t + ',"contact_id":' + uid + ',"nickname":' + JSON.stringify(nick) + ',"sync_group":1}'
-    : JSON.stringify({ thread_key: String(t), contact_id: String(uid), nickname: nick, sync_group: 1 });
-  const task = { failure_count: null, label: "44", payload: inner, queue_name: "thread_participant_nickname", task_id: Math.floor(Math.random() * 1000) + (++reqN) };
-  const epoch = parseInt(String((BigInt(Date.now()) << 22n) + BigInt(Math.floor(Math.random() * 4194303))));
-  const body = JSON.stringify({ app_id: "2220391788200892", payload: JSON.stringify({ epoch_id: epoch, tasks: [task], version_id: "7158486590867448" }), request_id: ++reqN, type: 3 });
-  try { c.publish("/ls_req", body, { qos: 1, retain: false }, e => res(e ? em(e) : "")); } catch (e) { res(em(e)); }
+  if (!c) return res({ err: "لا يوجد اتصال MQTT" });
+  const rid = Date.now() + (++reqN);
+  const task = { failure_count: null, label: "44", payload: JSON.stringify({ thread_key: String(t), contact_id: String(uid), nickname: nick, sync_group: isGrp(t) ? 1 : 95 }), queue_name: "thread_participant_nickname", task_id: Date.now() + (++reqN) };
+  const body = JSON.stringify({ app_id: cfg.app, payload: JSON.stringify({ tasks: [task], version_id: cfg.ver }), request_id: rid, type: 3 });
+  let done = false, to = null;
+  const h = (topic, msg) => {
+    if (topic !== "/ls_resp") return;
+    try { const j = JSON.parse(msg.toString()); if (String(j.request_id) === String(rid)) fin({ resp: j }); } catch {}
+  };
+  const fin = r => { if (done) return; done = true; clearTimeout(to); try { c.removeListener("message", h); } catch {} res(r); };
+  to = setTimeout(() => fin({ resp: null }), 5000);
+  try { c.on("message", h); c.publish("/ls_req", body, { qos: 1, retain: false }, e => { if (e) fin({ err: em(e) }); }); } catch (e) { fin({ err: em(e) }); }
 });
 // يغيّر كنية عضو ويتأكد منها. يرجّع "" إذا نجح، وإلا نص الخطأ
 const setNick = async (acc, t, uid, nick) => {
   if (acc.blockUntil && Date.now() < acc.blockUntil) return "موقوف مؤقتاً (حماية من الحظر)";
   const key = acc.file + t + uid, errs = [];
-  for (const mode of ["int", "str"]) {
+  const order = GOODCFG ? [GOODCFG, ...NICKCFGS.filter(x => x !== GOODCFG)] : NICKCFGS;
+  let lastResp = "", tried = 0;
+  for (const cfg of order) {
     const w = new Promise(r => {
       const o = { r, nick };
       NICKWAIT[key] = o;
-      setTimeout(() => { if (NICKWAIT[key] === o) delete NICKWAIT[key]; r(false); }, 4000);
+      setTimeout(() => { if (NICKWAIT[key] === o) delete NICKWAIT[key]; r(false); }, 5000);
     });
-    const e = await nickMqtt(acc, t, uid, nick, mode);
-    if (e) { errs.push("mqtt: " + e); break; }
-    if (await w) { log("nick ok (event/" + mode + "):", t, uid); return ""; }
-    const i = await getInfo(acc, t);
-    if (i && nickOf(i, uid) === nick) { log("nick ok (verify/" + mode + "):", t, uid); return ""; }
+    const r = await nickMqtt(acc, t, uid, nick, cfg);
+    if (r.err) { errs.push("mqtt: " + r.err); break; }
+    tried++;
+    if (r.resp) {
+      lastResp = JSON.stringify(r.resp).slice(0, 90);
+      if (!cfg.logged) { cfg.logged = 1; log("ls_resp[" + cfg.name + "]:", JSON.stringify(r.resp).slice(0, 300)); }
+    }
+    let ok = await w;
+    if (!ok) { const i = await getInfo(acc, t); ok = !!(i && nickOf(i, uid) === nick); }
+    if (ok) {
+      if (GOODCFG !== cfg) { GOODCFG = cfg; log("nick cfg works:", cfg.name); }
+      log("nick ok (" + cfg.name + "):", t, uid);
+      return "";
+    }
   }
-  if (!errs.length) errs.push("mqtt: لم يتأكد التغيير");
+  if (!errs.length) errs.push("mqtt: لم يتأكد التغيير (جرّبت " + tried + " صيغ)" + (lastResp ? " | رد فيسبوك: " + lastResp : ""));
   const e2 = await new Promise(r => {
     const to = setTimeout(() => r("انتهت المهلة"), 12000);
     try { acc.api.changeNickname(nick, t, uid, e => { clearTimeout(to); r(e ? em(e) : ""); }); } catch (e) { clearTimeout(to); r(em(e)); }
   });
   if (!e2) { log("nick ok (api):", t, uid); return ""; }
-  errs.push("api: " + e2);
+  errs.push("api: " + (/doesn't exist/.test(e2) ? "الطريقة القديمة غير مدعومة (1357031)" : e2));
   const m = errs.join(" | ");
   log("nick err:", t, uid, m);
   if (/1390008|3252001|too fast|blocked/i.test(m)) acc.blockUntil = Date.now() + 3 * 3600 * 1000;
@@ -199,6 +220,14 @@ const say = (acc, t, text, ms = 3000) => new Promise(res => {
     try { typing(acc, t, false); } catch {}
     try {
       acc.api.sendMessage(text, t, (e, info) => {
+        if (e) {
+          log(acc.file, "فشل إرسال رد في الجروب", t, em(e));
+          acc.sf = acc.sf || {};
+          if (OWNER && String(t) !== String(OWNER) && Date.now() - (acc.sf[t] || 0) > 600000) {
+            acc.sf[t] = Date.now();
+            try { acc.api.sendMessage("⚠️ البوت " + acc.file + " استقبل أمرك في الجروب " + t + " لكن ما قدر يرد فيه:\n" + em(e), OWNER, () => {}); } catch {}
+          }
+        }
         try {
           if (info && info.messageID) {
             acc.sent = acc.sent || new Set();
@@ -331,6 +360,17 @@ function restore(acc) {
 }
 
 async function handle(acc, ev) {
+  // لما يتزاد البوت لجروب جديد: يبعث رسالة وحدو باش فيسبوك يسجّل الجروب عندو
+  if (ev.type === "event" && ev.logMessageType === "log:subscribe") {
+    const added = (ev.logMessageData && ev.logMessageData.addedParticipants) || [];
+    const me = String(acc.api.getCurrentUserID());
+    if (added.some(p => String(p.userFbId || p.userID || p.id) === me)) {
+      log(acc.file, "انضاف لجروب جديد:", ev.threadID);
+      const tj = ev.threadID;
+      setTimeout(() => say(acc, tj, "👋 " + acc.file + " دخل الجروب ✅", 500), 3000 + Math.random() * 4000);
+    }
+    return;
+  }
   if (ev.type === "event" && ev.logMessageType === "log:thread-name") {
     const t0 = ev.threadID, want = acc.st.name[t0];
     const cur = ev.logMessageData && ev.logMessageData.name;
@@ -376,7 +416,21 @@ async function handle(acc, ev) {
   }
   if (ev.type !== "message" && ev.type !== "message_reply") return;
   const raw = (ev.body || "").trim();
-  if (!raw || !ADMINS.includes(String(ev.senderID))) return;
+  if (!raw) return;
+  if (norm(raw) === "ايدي") {
+    if (!acc.idt || Date.now() - acc.idt > 10000) {
+      acc.idt = Date.now();
+      say(acc, ev.threadID, "🤖 " + acc.file + " يسمعك ✅\n🆔 رقمك: " + ev.senderID + "\n" + (ADMINS.includes(String(ev.senderID)) ? "👑 أنت أدمن في البوت" : "⛔ رقمك مش موجود في admin.txt (زيدو هناك)") + "\n💬 رقم الجروب: " + ev.threadID, 500);
+    }
+    return;
+  }
+  if (!ADMINS.includes(String(ev.senderID))) {
+    acc.na = acc.na || {};
+    const kna = ev.threadID + "_" + ev.senderID;
+    if (!acc.na[kna]) { acc.na[kna] = 1; log(acc.file, "رسالة من غير أدمن (تجاهلتها): جروب", ev.threadID, "مرسل", ev.senderID); }
+    return;
+  }
+  log(acc.file, "أمر وصل: جروب", ev.threadID, JSON.stringify(raw.slice(0, 25)));
   const t = ev.threadID, full = norm(raw);
   if (typeof ev.isGroup === "boolean") GRP[t] = ev.isGroup;
   markSeen(acc, t);
