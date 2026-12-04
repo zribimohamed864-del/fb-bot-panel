@@ -37,8 +37,8 @@ const HELP = [
 ].join("\n");
 
 const sleep = ms => new Promise(r => setTimeout(r, ms));
-// فاصل بين كل تغيير كنية: بين 3 و5 ثواني
-const nickGap = () => 3000 + Math.random() * 2000;
+// فاصل بين كل كنية: بين 1 و3 ثواني
+const nickGap = () => 1000 + Math.random() * 2000;
 // يقرأ كنية عضو من معلومات الجروب (يدعم أكثر من شكل للبيانات)
 const nickOf = (i, uid) => {
   if (!i) return null;
@@ -54,6 +54,7 @@ const fmt = s => s >= 60 ? (s / 60) + "د" : s + "ث";
 const box = (title, lines) => ["✦･ﾟ:*✦･ﾟ:* 👑 " + title + " 👑 *:･ﾟ✦*:･ﾟ✦", "", ...lines, "", "✦･ﾟ:*✦･ﾟ:*━━━━━━━━━━*:･ﾟ✦*:･ﾟ✦"].join("\n");
 const norm = s => (s || "").replace(/[\u200e\u200f\u202a-\u202e\u064B-\u0652\u0640]/g, "").replace(/[أإآ]/g, "ا").replace(/ى/g, "ي").replace(/ديبلاك/g, "دي بلاك").replace(/\s+/g, " ").trim();
 const log = (...a) => console.log(new Date().toLocaleTimeString(), ...a);
+const VERSION = "v5 - إصلاح الجروبات ذات 15 رقم";
 process.on("uncaughtException", e => log("خطأ:", e.message));
 process.on("unhandledRejection", e => log("خطأ:", e && e.message));
 
@@ -79,7 +80,8 @@ const loadSt = f => { try { return JSON.parse(fs.readFileSync(stFile(f))); } cat
 const save = acc => fs.writeFileSync(stFile(acc.file), JSON.stringify(acc.st));
 const clear = (acc, k) => { clearInterval(acc.timers[k]); delete acc.timers[k]; };
 const GRP = {};
-const isGrp = t => (GRP[t] !== undefined ? GRP[t] : String(t).length >= 16);
+// معرّف الجروب القديم عندو 15 رقم، فما نعتمدوش على الطول: إذا ما عرفناش نعتبرو جروب
+const isGrp = t => (GRP[t] !== undefined ? GRP[t] : true);
 let reqN = 0;
 const typing = (acc, t, on) => {
   const api = acc.api;
@@ -138,60 +140,75 @@ const setNameV = async (acc, t, name) => {
   errs.push(err ? "api: " + em(err) : "api: لم يتغير");
   return { ok: false, err: errs.join(" | ") };
 };
+// ================= الكنيات (نسخة مبسّطة) =================
 const NICKWAIT = {};
-const nickRaw = (acc, t, uid, nick) => new Promise(async res => {
-  acc.nw = acc.nw || {}; acc.nc = acc.nc || {};
-  if (acc.blockUntil && Date.now() < acc.blockUntil) return res(false);
-  const k = t + uid;
-  acc.nc[k] = (acc.nc[k] || []).filter(x => Date.now() - x < 600000);
-  if (acc.nc[k].length >= 30) return res(false);
-  acc.nc[k].push(Date.now());
-  const errs = [];
-  const fail = () => {
-    const m = errs.join(" | ");
-    log("nick err:", t, uid, m);
-    // 3252001 = فيسبوك حظر مؤقت لتغيير الكنيات: نوقف 3 ساعات
-    if (/1390008|3252001|too fast|blocked/i.test(m)) acc.blockUntil = Date.now() + 3 * 3600 * 1000;
-    if (!acc.nw[t]) { acc.nw[t] = 1; say(acc, t, "ما قدرت أغير الكنية ⚠️\n" + m); }
-    res(false);
+const ownMqtt = acc => {
+  let c = acc.api.__ctx && acc.api.__ctx.mqttClient;
+  if (!c) c = MQ[String(acc.api.getCurrentUserID())];
+  if (!c && Object.keys(accs).length <= 1) c = MQ.last;
+  return c && typeof c.publish === "function" ? c : null;
+};
+// صيغ أمر الكنية (app_id + version_id). فيسبوك يغيّر version_id من وقت لآخر، فنجرّب أكثر من صيغة ونحفظ اللي تخدم
+const NICKCFGS = [
+  { name: "new", app: "2220391788200892", ver: "25399313359669428" },
+  { name: "web", app: "772021112871879", ver: "25399313359669428" },
+  { name: "old", app: "2220391788200892", ver: "7158486590867448" },
+];
+let GOODCFG = null;
+// يرسل أمر تغيير الكنية عبر MQTT وينتظر رد فيسبوك (/ls_resp) حتى 5 ثواني
+const nickMqtt = (acc, t, uid, nick, cfg) => new Promise(res => {
+  const c = ownMqtt(acc);
+  if (!c) return res({ err: "لا يوجد اتصال MQTT" });
+  const rid = Date.now() + (++reqN);
+  const task = { failure_count: null, label: "44", payload: JSON.stringify({ thread_key: String(t), contact_id: String(uid), nickname: nick, sync_group: isGrp(t) ? 1 : 95 }), queue_name: "thread_participant_nickname", task_id: Date.now() + (++reqN) };
+  const body = JSON.stringify({ app_id: cfg.app, payload: JSON.stringify({ tasks: [task], version_id: cfg.ver }), request_id: rid, type: 3 });
+  let done = false, to = null;
+  const h = (topic, msg) => {
+    if (topic !== "/ls_resp") return;
+    try { const j = JSON.parse(msg.toString()); if (String(j.request_id) === String(rid)) fin({ resp: j }); } catch {}
   };
-  let c = acc.api.__ctx && acc.api.__ctx.mqttClient, src = "ctx";
-  if (!c) { c = MQ[String(acc.api.getCurrentUserID())]; src = "uid"; }
-  if (!c && Object.keys(accs).length <= 1) { c = MQ.last; src = "last"; }
-  if (c && typeof c.publish === "function") {
-    const key = acc.file + k;
-    const waiter = new Promise(r2 => {
-      NICKWAIT[key] = { r: r2 };
-      setTimeout(() => { if (NICKWAIT[key] && NICKWAIT[key].r === r2) delete NICKWAIT[key]; r2(false); }, 9000);
-    });
-    const task = { failure_count: null, label: "44", payload: JSON.stringify({ thread_key: String(t), contact_id: String(uid), nickname: nick, sync_group: 1 }), queue_name: "thread_participant_nickname", task_id: Math.floor(Math.random() * 1000) + (++reqN) };
-    const epoch = parseInt(String((BigInt(Date.now()) << 22n) + BigInt(Math.floor(Math.random() * 4194303))));
-    const body = JSON.stringify({ app_id: "2220391788200892", payload: JSON.stringify({ epoch_id: epoch, tasks: [task], version_id: "7158486590867448" }), request_id: ++reqN, type: 3 });
-    const perr = await new Promise(r3 => c.publish("/ls_req", body, { qos: 1, retain: false }, e => r3(e || null)));
-    if (!perr && (await waiter)) { log("nick ok (event/" + src + "):", t, uid); return res(true); }
-    // تحقق فعلي: ممكن الكنية تغيرت لكن حدث التأكيد ما وصلش
-    if (!perr) {
-      const i = await getInfo(acc, t);
-      if (i && nickOf(i, uid) === nick) { log("nick ok (verify/" + src + "):", t, uid); return res(true); }
-    }
-    errs.push(perr ? "mqtt: " + em(perr) : "mqtt: لم يصل تأكيد");
-  } else errs.push("mqtt: لا يوجد اتصال");
-  const e2 = await new Promise(r4 => {
-    const to = setTimeout(() => r4("انتهت المهلة"), 12000);
-    try { acc.api.changeNickname(nick, t, uid, e => { clearTimeout(to); r4(e || null); }); } catch (e) { clearTimeout(to); r4(e); }
-  });
-  if (!e2) { log("nick ok (api):", t, uid); return res(true); }
-  errs.push("api: " + em(e2));
-  fail();
+  const fin = r => { if (done) return; done = true; clearTimeout(to); try { c.removeListener("message", h); } catch {} res(r); };
+  to = setTimeout(() => fin({ resp: null }), 5000);
+  try { c.on("message", h); c.publish("/ls_req", body, { qos: 1, retain: false }, e => { if (e) fin({ err: em(e) }); }); } catch (e) { fin({ err: em(e) }); }
 });
-const applyNicks = async (acc, t) => {
-  acc.cool = acc.cool || {};
-  for (const [uid, nick] of Object.entries(acc.st.nick[t] || {})) {
-    if (!acc.st.nick[t]) break;
-    const ok = await nickRaw(acc, t, uid, nick);
-    acc.cool[t + uid] = Date.now() + (ok ? 60000 : 300000);
-    await sleep(nickGap());
+// يغيّر كنية عضو ويتأكد منها. يرجّع "" إذا نجح، وإلا نص الخطأ
+const setNick = async (acc, t, uid, nick) => {
+  if (acc.blockUntil && Date.now() < acc.blockUntil) return "موقوف مؤقتاً (حماية من الحظر)";
+  const key = acc.file + t + uid, errs = [];
+  const order = GOODCFG ? [GOODCFG, ...NICKCFGS.filter(x => x !== GOODCFG)] : NICKCFGS;
+  let lastResp = "", tried = 0;
+  for (const cfg of order) {
+    const w = new Promise(r => {
+      const o = { r, nick };
+      NICKWAIT[key] = o;
+      setTimeout(() => { if (NICKWAIT[key] === o) delete NICKWAIT[key]; r(false); }, 5000);
+    });
+    const r = await nickMqtt(acc, t, uid, nick, cfg);
+    if (r.err) { errs.push("mqtt: " + r.err); break; }
+    tried++;
+    if (r.resp) {
+      lastResp = JSON.stringify(r.resp).slice(0, 90);
+      if (!cfg.logged) { cfg.logged = 1; log("ls_resp[" + cfg.name + "]:", JSON.stringify(r.resp).slice(0, 300)); }
+    }
+    let ok = await w;
+    if (!ok) { const i = await getInfo(acc, t); ok = !!(i && nickOf(i, uid) === nick); }
+    if (ok) {
+      if (GOODCFG !== cfg) { GOODCFG = cfg; log("nick cfg works:", cfg.name); }
+      log("nick ok (" + cfg.name + "):", t, uid);
+      return "";
+    }
   }
+  if (!errs.length) errs.push("mqtt: لم يتأكد التغيير (جرّبت " + tried + " صيغ)" + (lastResp ? " | رد فيسبوك: " + lastResp : ""));
+  const e2 = await new Promise(r => {
+    const to = setTimeout(() => r("انتهت المهلة"), 12000);
+    try { acc.api.changeNickname(nick, t, uid, e => { clearTimeout(to); r(e ? em(e) : ""); }); } catch (e) { clearTimeout(to); r(em(e)); }
+  });
+  if (!e2) { log("nick ok (api):", t, uid); return ""; }
+  errs.push("api: " + (/doesn't exist/.test(e2) ? "الطريقة القديمة غير مدعومة (1357031)" : e2));
+  const m = errs.join(" | ");
+  log("nick err:", t, uid, m);
+  if (/1390008|3252001|too fast|blocked/i.test(m)) acc.blockUntil = Date.now() + 3 * 3600 * 1000;
+  return m;
 };
 const markSeen = (acc, t) => {
   const api = acc.api, cb = e => { if (e) log("seen err:", e.message || e); };
@@ -205,6 +222,14 @@ const say = (acc, t, text, ms = 3000) => new Promise(res => {
     try { typing(acc, t, false); } catch {}
     try {
       acc.api.sendMessage(text, t, (e, info) => {
+        if (e) {
+          log(acc.file, "فشل إرسال رد في الجروب", t, em(e));
+          acc.sf = acc.sf || {};
+          if (OWNER && String(t) !== String(OWNER) && Date.now() - (acc.sf[t] || 0) > 600000) {
+            acc.sf[t] = Date.now();
+            try { acc.api.sendMessage("⚠️ البوت " + acc.file + " استقبل أمرك في الجروب " + t + " لكن ما قدر يرد فيه:\n" + em(e), OWNER, () => {}, undefined, false); } catch {}
+          }
+        }
         try {
           if (info && info.messageID) {
             acc.sent = acc.sent || new Set();
@@ -213,7 +238,7 @@ const say = (acc, t, text, ms = 3000) => new Promise(res => {
           }
         } catch {}
         res();
-      });
+      }, undefined, isGrp(t));
     } catch { res(); }
   }, ms);
 });
@@ -293,46 +318,62 @@ function startName(acc, t) {
   };
   next();
 }
-function startNick(acc, t) {
+function startNick(acc, t, report) {
   clear(acc, "k" + t);
   acc.gen = acc.gen || {}; acc.cool = acc.cool || {};
   const my = acc.gen["k" + t] = (acc.gen["k" + t] || 0) + 1;
-  let busy = false;
-  const next = () => {
-    if (acc.gen["k" + t] !== my || !acc.st.nick[t]) return;
-    // فحص الكنيات كل 5-10 ثواني، وإذا ما تغيرت ما يصير شيء
-    const wait = 5000 + Math.floor(Math.random() * 5001);
-    acc.timers["k" + t] = setTimeout(async () => {
-      if (acc.gen["k" + t] !== my) return;
-      // إذا الحساب موقوف مؤقتاً (حظر)، ما نفحص
-      if (!busy && acc.api && !(acc.blockUntil && Date.now() < acc.blockUntil)) {
-        busy = true;
-        try {
-          const i = await getInfo(acc, t);
-          if (i && !acc.nd) { acc.nd = 1; log("thread info keys:", Object.keys(i).join(","), "| nicknames:", JSON.stringify(i.nicknames).slice(0, 150)); }
-          if (i) for (const [uid, nick] of Object.entries(acc.st.nick[t] || {})) {
-            if (acc.gen["k" + t] !== my || !acc.st.nick[t]) break;
-            if (nickOf(i, uid) === nick) continue;
-            if ((acc.cool[t + uid] || 0) > Date.now()) continue;
-            const ok = await nickRaw(acc, t, uid, nick);
-            acc.cool[t + uid] = Date.now() + (ok ? 60000 : 300000);
-            await sleep(nickGap());
+  const alive = () => acc.gen["k" + t] === my && acc.st.nick[t];
+  (async () => {
+    let first = !!report;
+    while (alive()) {
+      try {
+        if (acc.api && !(acc.blockUntil && Date.now() < acc.blockUntil)) {
+          const info = await getInfo(acc, t);
+          let ok = 0, bad = 0, err = "", streak = 0;
+          if (info) {
+            for (const [uid, nick] of Object.entries(acc.st.nick[t] || {})) {
+              if (!alive()) break;
+              if (nickOf(info, uid) === nick) ok++;
+              else if ((acc.cool[t + uid] || 0) > Date.now()) bad++;
+              else {
+                const e = await setNick(acc, t, uid, nick);
+                if (e) { bad++; streak++; if (!err) err = e; acc.cool[t + uid] = Date.now() + 120000; }
+                else { ok++; streak = 0; acc.cool[t + uid] = Date.now() + 6000; }
+              }
+              if (streak >= 3) break;
+              await sleep(nickGap());
+            }
+          } else if (first) { bad = 1; err = "ما قدرت أقرأ معلومات الجروب: " + ((acc.lastIE && acc.lastIE[t]) || ""); }
+          if (first && alive()) {
+            first = false;
+            say(acc, t, "📊 النتيجة: ✅ " + ok + " من " + (ok + bad) + (bad ? "\n⚠️ فشل " + bad + " — " + err : "") + (streak >= 3 ? "\n⏸ توقفت بعد 3 أخطاء متتالية" : ""), 1500);
           }
-        } catch {}
-        busy = false;
-      }
-      next();
-    }, wait);
-  };
-  next();
+          if (streak >= 3) await sleep(60000);
+        }
+      } catch (e) { log("nick loop err:", e && e.message); }
+      await sleep(nickGap());
+    }
+  })();
 }
 function restore(acc) {
+  for (const g in (acc.st.grp || {})) GRP[g] = acc.st.grp[g];
   for (const t in acc.st.dblack) startDblack(acc, t, false);
   for (const t in acc.st.name) startName(acc, t);
   for (const t in acc.st.nick) startNick(acc, t);
 }
 
 async function handle(acc, ev) {
+  // لما يتزاد البوت لجروب جديد: يبعث رسالة وحدو باش فيسبوك يسجّل الجروب عندو
+  if (ev.type === "event" && ev.logMessageType === "log:subscribe") {
+    const added = (ev.logMessageData && ev.logMessageData.addedParticipants) || [];
+    const me = String(acc.api.getCurrentUserID());
+    if (added.some(p => String(p.userFbId || p.userID || p.id) === me)) {
+      log(acc.file, "انضاف لجروب جديد:", ev.threadID);
+      const tj = ev.threadID;
+      setTimeout(() => say(acc, tj, "👋 " + acc.file + " دخل الجروب ✅", 500), 3000 + Math.random() * 4000);
+    }
+    return;
+  }
   if (ev.type === "event" && ev.logMessageType === "log:thread-name") {
     const t0 = ev.threadID, want = acc.st.name[t0];
     const cur = ev.logMessageData && ev.logMessageData.name;
@@ -348,12 +389,12 @@ async function handle(acc, ev) {
     const uid = String(d.participant_id), cur = d.nickname || "";
     const mine = String(ev.author) === String(acc.api.getCurrentUserID());
     const w = NICKWAIT[acc.file + t0 + uid];
-    if (w && mine) { delete NICKWAIT[acc.file + t0 + uid]; w.r(true); }
+    if (w && cur === w.nick) { delete NICKWAIT[acc.file + t0 + uid]; w.r(true); }
     const m = acc.st.nick[t0];
     if (m && !mine && m[uid] !== undefined && m[uid] !== cur) {
       acc.nq = (acc.nq || Promise.resolve()).then(async () => {
         await sleep(nickGap());
-        if (acc.st.nick[t0]) await nickRaw(acc, t0, uid, m[uid]);
+        if (acc.st.nick[t0]) await setNick(acc, t0, uid, m[uid]);
       }).catch(() => {});
     }
     return;
@@ -378,9 +419,27 @@ async function handle(acc, ev) {
   }
   if (ev.type !== "message" && ev.type !== "message_reply") return;
   const raw = (ev.body || "").trim();
-  if (!raw || !ADMINS.includes(String(ev.senderID))) return;
+  if (!raw) return;
+  if (norm(raw) === "ايدي") {
+    if (!acc.idt || Date.now() - acc.idt > 10000) {
+      acc.idt = Date.now();
+      say(acc, ev.threadID, "🤖 " + acc.file + " يسمعك ✅\n🆔 رقمك: " + ev.senderID + "\n" + (ADMINS.includes(String(ev.senderID)) ? "👑 أنت أدمن في البوت" : "⛔ رقمك مش موجود في admin.txt (زيدو هناك)") + "\n💬 رقم الجروب: " + ev.threadID, 500);
+    }
+    return;
+  }
+  if (!ADMINS.includes(String(ev.senderID))) {
+    acc.na = acc.na || {};
+    const kna = ev.threadID + "_" + ev.senderID;
+    if (!acc.na[kna]) { acc.na[kna] = 1; log(acc.file, "رسالة من غير أدمن (تجاهلتها): جروب", ev.threadID, "مرسل", ev.senderID); }
+    return;
+  }
+  log(acc.file, "أمر وصل: جروب", ev.threadID, JSON.stringify(raw.slice(0, 25)));
   const t = ev.threadID, full = norm(raw);
-  if (typeof ev.isGroup === "boolean") GRP[t] = ev.isGroup;
+  if (typeof ev.isGroup === "boolean") {
+    GRP[t] = ev.isGroup;
+    acc.st.grp = acc.st.grp || {};
+    if (acc.st.grp[t] !== ev.isGroup) { acc.st.grp[t] = ev.isGroup; save(acc); }
+  }
   markSeen(acc, t);
   const [cmd, ...rest] = raw.split(/\s+/);
   const c = norm(cmd), arg = rest.join(" ");
@@ -398,20 +457,22 @@ async function handle(acc, ev) {
     fs.writeFileSync(path.join(__dirname, "admin.txt"), ADMINS.join("\n") + "\n");
     return say(acc, t, on ? "مبروك اصبحت ملكا 👑" : "برا يا طيز 🚪");
   }
-  if (full === "حالة") return say(acc, t, "🪐 حالة الحسابات:\n" + Object.values(accs).map(a => (a.api ? "✅ " : "❌ ") + a.file + (a.api ? "" : " — " + (a.why || "يتصل..."))).join("\n"));
+  if (full === "حالة") return say(acc, t, "🪐 حالة الحسابات:\n" + Object.values(accs).map(a => (a.api ? "✅ " : "❌ ") + a.file + (a.api ? "" : " — " + (a.why || "يتصل..."))).join("\n") + "\n🧩 نسخة الكود: " + VERSION);
   if (full === "مسح كنية") {
     clear(acc, "k" + t); delete acc.st.nick[t]; save(acc);
     const i = await getInfo(acc, t);
     let ids = (i && i.participantIDs) || (ev.participantIDs || []).map(String);
-    const cur = (i && i.nicknames) || {};
-    if (i) ids = ids.filter(u => cur[u]);
+    if (i) ids = ids.filter(u => nickOf(i, u));
     if (!ids.length) return say(acc, t, i ? "ما فيه كنيات لمسحها ✅" : "ما قدرت أعرف أعضاء الجروب ⚠️\n" + ((acc.lastIE && acc.lastIE[t]) || ""));
-    acc.nw = acc.nw || {}; acc.nw[t] = 0; acc.nc = {};
-    say(acc, t, "جاري مسح الكنيات 🧹 (" + ids.length + " عضو)، ياخذ وقت لحماية الحساب");
+    say(acc, t, "جاري مسح الكنيات 🧹 (" + ids.length + " عضو)");
     (async () => {
-      let ok = 0;
-      for (const u of ids) { if (await nickRaw(acc, t, String(u), "")) ok++; await sleep(nickGap()); }
-      say(acc, t, "تم مسح الكنيات ✅ (" + ok + "/" + ids.length + ")");
+      let ok = 0, err = "";
+      for (const u of ids) {
+        const e = await setNick(acc, t, String(u), "");
+        if (!e) ok++; else if (!err) err = e;
+        await sleep(nickGap());
+      }
+      say(acc, t, "تم مسح الكنيات ✅ (" + ok + "/" + ids.length + ")" + (ok < ids.length && err ? "\n⚠️ " + err : ""));
     })();
     return;
   }
@@ -479,19 +540,17 @@ async function handle(acc, ev) {
   if (c === "كنية") {
     if (acc.blockUntil && Date.now() < acc.blockUntil) return say(acc, t, "⛔ الكنيات موقوفة مؤقتاً لحماية الحساب من حظر فيسبوك. باقي حوالي " + Math.ceil((acc.blockUntil - Date.now()) / 60000) + " دقيقة");
     const i = await getInfo(acc, t);
-    let ids = i && i.participantIDs, cur = (i && i.nicknames) || {};
+    let ids = i && i.participantIDs;
     if (!ids || !ids.length) ids = (ev.participantIDs || []).map(String);
     if (!ids.length) return say(acc, t, "ما قدرت أعرف أعضاء الجروب ⚠️\n" + ((acc.lastIE && acc.lastIE[t]) || ""));
     if (!i && !arg) return say(acc, t, "اكتب الكنية بعد الأمر، مثال: كنية سلام");
     const map = {};
-    for (const u of ids) map[String(u)] = arg || cur[u] || "";
+    for (const u of ids) map[String(u)] = arg || nickOf(i, u) || "";
     acc.st.nick[t] = map; save(acc);
-    acc.nw = acc.nw || {}; acc.nw[t] = 0; acc.nc = {}; acc.cool = {};
-    // نبعث رسالة التأكيد أولاً (باش فيسبوك يسجّل المحادثة) ثم نبدأ تغيير الكنيات
-    await say(acc, t, box("𝐍𝐈𝐂𝐊 𝐋𝐎𝐂𝐊", ["🔒✨ تم غلق الكنيات ✨🔒", "👥 عدد الأعضاء: " + ids.length, "⏱️ الفاصل: 3 - 5 ث", "🔓 للفتح: فتح كنية"]));
-    await sleep(3000);
-    startNick(acc, t);
-    if (!i) applyNicks(acc, t);
+    acc.cool = {};
+    await say(acc, t, box("𝐍𝐈𝐂𝐊 𝐋𝐎𝐂𝐊", ["🔒✨ تم غلق الكنيات ✨🔒", "👥 عدد الأعضاء: " + ids.length, "⏱️ الفاصل: 1 - 3 ث", "🔓 للفتح: فتح كنية"]));
+    await sleep(2000);
+    startNick(acc, t, true);
     return;
   }
 }
@@ -549,5 +608,6 @@ const started = {};
 const startAll = () => {
   try { fs.readdirSync(DIR).filter(f => f.endsWith(".json")).forEach((f, i) => { if (!started[f]) { started[f] = 1; setTimeout(() => run(f), i * 20000); } }); } catch {}
 };
+log("نسخة الكود:", VERSION);
 startAll();
 setInterval(startAll, 60000);
