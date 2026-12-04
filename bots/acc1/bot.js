@@ -54,6 +54,7 @@ const fmt = s => s >= 60 ? (s / 60) + "د" : s + "ث";
 const box = (title, lines) => ["✦･ﾟ:*✦･ﾟ:* 👑 " + title + " 👑 *:･ﾟ✦*:･ﾟ✦", "", ...lines, "", "✦･ﾟ:*✦･ﾟ:*━━━━━━━━━━*:･ﾟ✦*:･ﾟ✦"].join("\n");
 const norm = s => (s || "").replace(/[\u200e\u200f\u202a-\u202e\u064B-\u0652\u0640]/g, "").replace(/[أإآ]/g, "ا").replace(/ى/g, "ي").replace(/ديبلاك/g, "دي بلاك").replace(/\s+/g, " ").trim();
 const log = (...a) => console.log(new Date().toLocaleTimeString(), ...a);
+const VERSION = "v5 - إصلاح الجروبات ذات 15 رقم";
 process.on("uncaughtException", e => log("خطأ:", e.message));
 process.on("unhandledRejection", e => log("خطأ:", e && e.message));
 
@@ -79,7 +80,8 @@ const loadSt = f => { try { return JSON.parse(fs.readFileSync(stFile(f))); } cat
 const save = acc => fs.writeFileSync(stFile(acc.file), JSON.stringify(acc.st));
 const clear = (acc, k) => { clearInterval(acc.timers[k]); delete acc.timers[k]; };
 const GRP = {};
-const isGrp = t => (GRP[t] !== undefined ? GRP[t] : String(t).length >= 16);
+// معرّف الجروب القديم عندو 15 رقم، فما نعتمدوش على الطول: إذا ما عرفناش نعتبرو جروب
+const isGrp = t => (GRP[t] !== undefined ? GRP[t] : true);
 let reqN = 0;
 const typing = (acc, t, on) => {
   const api = acc.api;
@@ -225,7 +227,7 @@ const say = (acc, t, text, ms = 3000) => new Promise(res => {
           acc.sf = acc.sf || {};
           if (OWNER && String(t) !== String(OWNER) && Date.now() - (acc.sf[t] || 0) > 600000) {
             acc.sf[t] = Date.now();
-            try { acc.api.sendMessage("⚠️ البوت " + acc.file + " استقبل أمرك في الجروب " + t + " لكن ما قدر يرد فيه:\n" + em(e), OWNER, () => {}); } catch {}
+            try { acc.api.sendMessage("⚠️ البوت " + acc.file + " استقبل أمرك في الجروب " + t + " لكن ما قدر يرد فيه:\n" + em(e), OWNER, () => {}, undefined, false); } catch {}
           }
         }
         try {
@@ -236,7 +238,7 @@ const say = (acc, t, text, ms = 3000) => new Promise(res => {
           }
         } catch {}
         res();
-      });
+      }, undefined, isGrp(t));
     } catch { res(); }
   }, ms);
 });
@@ -354,6 +356,7 @@ function startNick(acc, t, report) {
   })();
 }
 function restore(acc) {
+  for (const g in (acc.st.grp || {})) GRP[g] = acc.st.grp[g];
   for (const t in acc.st.dblack) startDblack(acc, t, false);
   for (const t in acc.st.name) startName(acc, t);
   for (const t in acc.st.nick) startNick(acc, t);
@@ -432,7 +435,11 @@ async function handle(acc, ev) {
   }
   log(acc.file, "أمر وصل: جروب", ev.threadID, JSON.stringify(raw.slice(0, 25)));
   const t = ev.threadID, full = norm(raw);
-  if (typeof ev.isGroup === "boolean") GRP[t] = ev.isGroup;
+  if (typeof ev.isGroup === "boolean") {
+    GRP[t] = ev.isGroup;
+    acc.st.grp = acc.st.grp || {};
+    if (acc.st.grp[t] !== ev.isGroup) { acc.st.grp[t] = ev.isGroup; save(acc); }
+  }
   markSeen(acc, t);
   const [cmd, ...rest] = raw.split(/\s+/);
   const c = norm(cmd), arg = rest.join(" ");
@@ -450,7 +457,7 @@ async function handle(acc, ev) {
     fs.writeFileSync(path.join(__dirname, "admin.txt"), ADMINS.join("\n") + "\n");
     return say(acc, t, on ? "مبروك اصبحت ملكا 👑" : "برا يا طيز 🚪");
   }
-  if (full === "حالة") return say(acc, t, "🪐 حالة الحسابات:\n" + Object.values(accs).map(a => (a.api ? "✅ " : "❌ ") + a.file + (a.api ? "" : " — " + (a.why || "يتصل..."))).join("\n"));
+  if (full === "حالة") return say(acc, t, "🪐 حالة الحسابات:\n" + Object.values(accs).map(a => (a.api ? "✅ " : "❌ ") + a.file + (a.api ? "" : " — " + (a.why || "يتصل..."))).join("\n") + "\n🧩 نسخة الكود: " + VERSION);
   if (full === "مسح كنية") {
     clear(acc, "k" + t); delete acc.st.nick[t]; save(acc);
     const i = await getInfo(acc, t);
@@ -601,5 +608,6 @@ const started = {};
 const startAll = () => {
   try { fs.readdirSync(DIR).filter(f => f.endsWith(".json")).forEach((f, i) => { if (!started[f]) { started[f] = 1; setTimeout(() => run(f), i * 20000); } }); } catch {}
 };
+log("نسخة الكود:", VERSION);
 startAll();
 setInterval(startAll, 60000);
