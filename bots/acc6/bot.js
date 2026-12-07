@@ -1,9 +1,41 @@
 const login = require("nextgen-fca");
 
-// الكوكيز: cookies.js لازم يعمل module.exports = [ ... ] (appState)
-let appState = require("./cookies.js");
-if (typeof appState === "string") appState = JSON.parse(appState);
-if (appState && appState.appState) appState = appState.appState;
+// يقرا الكوكيز بأي شكل تتحفظ بيه ويحوّلها لـ array
+function loadCookies() {
+  let c = require("./cookies.js");
+  if (c && c.default) c = c.default;
+
+  // نص JSON (حتى كان متعاود مرتين)
+  for (let i = 0; i < 3 && typeof c === "string"; i++) {
+    try { c = JSON.parse(c); } catch (e) { break; }
+  }
+  // نص عادي: c_user=...; xs=...
+  if (typeof c === "string") {
+    c = c.split(";").map((p) => p.trim()).filter(Boolean).map((p) => {
+      const i = p.indexOf("=");
+      return { key: p.slice(0, i), value: p.slice(i + 1) };
+    });
+  }
+  // object موش array
+  if (c && !Array.isArray(c)) {
+    if (typeof c.appState === "string") { try { c.appState = JSON.parse(c.appState); } catch (e) {} }
+    if (Array.isArray(c.appState)) c = c.appState;
+    else if (Array.isArray(c.cookies)) c = c.cookies;
+    else c = Object.entries(c).map(([key, value]) => ({ key, value: String(value) }));
+  }
+  // extensions تستعمل "name" بدل "key"
+  return (c || []).map((x) => ({
+    ...x,
+    key: x.key || x.name,
+    value: String(x.value),
+    domain: x.domain || ".facebook.com",
+    path: x.path || "/",
+  }));
+}
+
+const appState = loadCookies();
+// نطبع أسماء الكوكيز برك (بلا قيم)
+console.log("cookies:", appState.length, appState.map((x) => x.key).join(","));
 
 const MIN_MS = 1 * 60 * 1000; // دقيقة
 const MAX_MS = 8 * 60 * 1000; // 8 دقايق
@@ -16,9 +48,18 @@ const sentIDs = new Set();
 // باش ما يتوقفش البوت في صمت
 process.on("uncaughtException", (e) => console.log("uncaught:", e.message));
 process.on("unhandledRejection", (e) => console.log("unhandled:", (e && e.message) || e));
+process.on("exit", (code) => console.log("PROCESS EXIT, code:", code));
+process.on("SIGTERM", () => { console.log("SIGTERM: اللوحة ولا السيرفر هو اللي وقّف البوت"); process.exit(0); });
+
+// يخلي العملية شغالة باش ما تتوقفش وحدها وتبان الأخطاء في الـ log
+setInterval(() => {}, 60 * 1000);
+console.log("bot.js started, node", process.version);
 
 login({ appState }, (err, api) => {
-  if (err) return console.log("login failed:", err.error || err.message || err);
+  if (err) {
+    let d; try { d = JSON.stringify(err); } catch (x) { d = String(err); }
+    return console.log("LOGIN FAILED:", err.error || err.message || "", d.slice(0, 500));
+  }
 
   api.setOptions({ listenEvents: true, selfListen: true, logLevel: "silent" });
   const myID = String(api.getCurrentUserID());
