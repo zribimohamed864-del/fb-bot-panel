@@ -2,7 +2,7 @@ const fs = require("fs");
 const path = require("path");
 const login = require("@dongdev/fca-unofficial");
 
-const OWNER = "ضع_رقمك_هنا";
+const OWNER = "61596659601248";
 
 const file = (n) => path.join(__dirname, n);
 let db = { pending: {}, done: [] };
