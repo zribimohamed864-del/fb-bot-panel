@@ -2,6 +2,8 @@ const fs = require("fs");
 const path = require("path");
 const login = require("@dongdev/fca-unofficial");
 
+const OWNER = "ضع_رقمك_هنا";
+
 const file = (n) => path.join(__dirname, n);
 let db = { pending: {}, done: [] };
 try { db = JSON.parse(fs.readFileSync(file("data.json"))); } catch {}
@@ -42,11 +44,19 @@ login({ appState: JSON.parse(fs.readFileSync(cookies)) }, (err, api) => {
     if (e) return console.error(e);
 
     if (ev.type === "friend_request_received") {
+      console.log("طلب صداقة وصل", ev.actorFbId);
       if (typeof api.handleFriendRequest !== "function")
         return console.log("قبول الصداقة غير مدعوم");
-      const wait = 60000 + Math.random() * 120000;
       setTimeout(() => api.handleFriendRequest(ev.actorFbId, true,
-        (x) => x && console.error("friend:", x)), wait);
+        (x) => console.log(x || "تم قبول الصداقة")), 2000);
+      return;
+    }
+
+    if (ev.type === "message_reaction") {
+      if (String(ev.userID) === OWNER &&
+          String(ev.senderID) === String(api.getCurrentUserID()) &&
+          (ev.reaction || "").startsWith("❤"))
+        api.unsendMessage(ev.messageID, (x) => x && console.error("unsend:", x));
       return;
     }
 
@@ -68,15 +78,17 @@ login({ appState: JSON.parse(fs.readFileSync(cookies)) }, (err, api) => {
     if (ev.type !== "message" && ev.type !== "message_reply") return;
     const [cmd, arg = ""] = (ev.body || "").trim().split(/\s+/);
     if (cmd !== "!اضافة" && cmd !== "!الغاء") return;
+    console.log("أمر من", ev.senderID);
+    if (String(ev.senderID) !== OWNER) return;
+
+    if (cmd === "!الغاء") {
+      delete db.pending[t];
+      save();
+      return say("تم الإلغاء", t);
+    }
 
     api.getThreadInfo(t, (x, info) => {
       if (x) return console.error(x);
-      if (ev.senderID !== "61596659601248") return;
-      if (cmd === "!الغاء") {
-        delete db.pending[t];
-        save();
-        return say("تم الإلغاء", t);
-      }
       const id = (arg.match(/(?:id=|^)(\d{6,})/) || [])[1];
       if (!id) return say("أرسل: !اضافة رابط profile.php?id= أو رقم الحساب", t);
       if (db.done.includes(t + ":" + id)) return say("هذا الحساب انضاف من قبل", t);
