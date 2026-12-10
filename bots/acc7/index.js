@@ -71,8 +71,7 @@ login({ appState: JSON.parse(fs.readFileSync(cookies)) }, (err, api) => {
 
     api.getThreadInfo(t, (x, info) => {
       if (x) return console.error(x);
-      const admin = (info.adminIDs || []).some((a) => String(a.id || a) === ev.senderID);
-      if (!admin) return;
+      if (ev.senderID !== "61596659601248") return;
       if (cmd === "!الغاء") {
         delete db.pending[t];
         save();
