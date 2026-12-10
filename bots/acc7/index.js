@@ -1,0 +1,91 @@
+const fs = require("fs");
+const path = require("path");
+const login = require("@dongdev/fca-unofficial");
+
+const file = (n) => path.join(__dirname, n);
+let db = { pending: {}, done: [] };
+try { db = JSON.parse(fs.readFileSync(file("data.json"))); } catch {}
+const save = () => fs.writeFileSync(file("data.json"), JSON.stringify(db));
+const busy = new Set();
+
+const cookies = file("accounts/acc7.json");
+if (!fs.existsSync(cookies)) {
+  console.log("احفظ الكوكيز من اللوحة ثم شغّل");
+  process.exit();
+}
+
+login({ appState: JSON.parse(fs.readFileSync(cookies)) }, (err, api) => {
+  if (err) return console.error(err);
+  api.setOptions({ listenEvents: true });
+  console.log("بوت7 add شغال");
+  const say = (m, t) => api.sendMessage(m, t);
+
+  const finish = (t) => {
+    db.done.push(t + ":" + db.pending[t]);
+    delete db.pending[t];
+    save();
+  };
+
+  const add = (t) => {
+    const id = db.pending[t];
+    if (!id || busy.has(t)) return;
+    busy.add(t);
+    api.addUserToGroup(id, t, (e) => {
+      busy.delete(t);
+      if (e) return console.error("add:", e);
+      if (db.pending[t] === id) finish(t);
+      say("✅ تمت الإضافة", t);
+    });
+  };
+
+  api.listenMqtt((e, ev) => {
+    if (e) return console.error(e);
+
+    if (ev.type === "friend_request_received") {
+      if (typeof api.handleFriendRequest !== "function")
+        return console.log("قبول الصداقة غير مدعوم");
+      const wait = 60000 + Math.random() * 120000;
+      setTimeout(() => api.handleFriendRequest(ev.actorFbId, true,
+        (x) => x && console.error("friend:", x)), wait);
+      return;
+    }
+
+    const t = ev.threadID;
+    if (ev.type === "event") {
+      const d = ev.logMessageData || {};
+      const id = db.pending[t];
+      if (!id) return;
+      if (ev.logMessageType === "log:subscribe" &&
+          (d.addedParticipants || []).some((p) => String(p.userFbId) === id))
+        return finish(t);
+      if (ev.logMessageType === "log:unsubscribe") {
+        if (String(d.leftParticipantFbId) === id) return finish(t);
+        add(t);
+      }
+      return;
+    }
+
+    if (ev.type !== "message" && ev.type !== "message_reply") return;
+    const [cmd, arg = ""] = (ev.body || "").trim().split(/\s+/);
+    if (cmd !== "!اضافة" && cmd !== "!الغاء") return;
+
+    api.getThreadInfo(t, (x, info) => {
+      if (x) return console.error(x);
+      const admin = (info.adminIDs || []).some((a) => String(a.id || a) === ev.senderID);
+      if (!admin) return;
+      if (cmd === "!الغاء") {
+        delete db.pending[t];
+        save();
+        return say("تم الإلغاء", t);
+      }
+      const id = (arg.match(/(?:id=|^)(\d{6,})/) || [])[1];
+      if (!id) return say("أرسل: !اضافة رابط profile.php?id= أو رقم الحساب", t);
+      if (db.done.includes(t + ":" + id)) return say("هذا الحساب انضاف من قبل", t);
+      db.pending[t] = id;
+      save();
+      if (info.participantIDs.includes(id)) return finish(t);
+      if (info.participantIDs.length >= 250) return say("القروب مليان، بنتظر مكان", t);
+      add(t);
+    });
+  });
+});
