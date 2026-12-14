@@ -7,11 +7,16 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const log = (...a) => console.log(new Date().toLocaleTimeString(), ...a);
 
 // يقرا الكوكيز بأي شكل ويحوّلها لـ array (نفس كودك)
-function loadCookies() {
-  const p = require.resolve("./cookies.js");
-  delete require.cache[p];
-  let c = require(p);
+function loadCookies(rawInput) {
+  let c;
+  if (rawInput !== undefined) c = rawInput;
+  else {
+    const p = require.resolve("./cookies.js");
+    delete require.cache[p];
+    c = require(p);
+  }
   if (c && c.default) c = c.default;
+  if (typeof c === "function") c = [];
   for (let i = 0; i < 3 && typeof c === "string"; i++) {
     try { c = JSON.parse(c); } catch (e) { break; }
   }
@@ -35,6 +40,21 @@ function loadCookies() {
     path: x.path || "/",
   }));
 }
+
+// اللوحة تحفظ الكوكيز في accounts/ (مثل بوت 7)، فنقرا منها أول، وإلا من cookies.js
+function readCookies() {
+  const dir = path.join(__dirname, "accounts");
+  try {
+    const files = fs.readdirSync(dir).filter((x) => x.endsWith(".json"));
+    const f = files.find((x) => x === path.basename(__dirname) + ".json") || files[0];
+    if (f) {
+      const p = path.join(dir, f);
+      return { state: loadCookies(fs.readFileSync(p, "utf8")), src: "accounts/" + f, file: p };
+    }
+  } catch (e) { log("accounts read err:", e.message); }
+  return { state: loadCookies(), src: "cookies.js", file: path.join(__dirname, "cookies.js") };
+}
+const mtimeOf = (p) => { try { return fs.statSync(p).mtimeMs; } catch (e) { return 0; } };
 
 const MIN_MS = 1 * 60 * 1000;
 const MAX_MS = 8 * 60 * 1000;
@@ -144,8 +164,16 @@ async function main() {
   let fails = 0;
   while (true) {
     try {
-      const appState = loadCookies();
-      log("cookies:", appState.length, appState.map((x) => x.key).join(","));
+      const ck = readCookies();
+      const appState = ck.state;
+      const names = appState.map((x) => x.key);
+      log("cookies من", ck.src, ":", appState.length, names.join(","));
+      if (!names.includes("c_user") || !names.includes("xs")) {
+        log("❌ الكوكيز ناقصة (لازم c_user و xs). احفظ كوكيز جديدة من اللوحة، وأنتظر تغيّر الملف...");
+        const mt0 = mtimeOf(ck.file), t0 = Date.now();
+        while (mtimeOf(ck.file) === mt0 && Date.now() - t0 < 3600 * 1000) await sleep(20000);
+        continue;
+      }
       api = await new Promise((res, rej) => login({ appState }, (e, a) => (e ? rej(e) : res(a))));
       api.setOptions({ listenEvents: true, selfListen: true, logLevel: "silent" });
       fails = 0;
