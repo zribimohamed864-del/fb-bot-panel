@@ -1,742 +1,319 @@
-const fs = require("fs"), path = require("path");
+const fs = require("fs");
+const path = require("path");
 const login = require("nextgen-fca");
+const normCookies = require("./cookies.js");
+
 const DIR = path.join(__dirname, "accounts");
 const DATA = path.join(__dirname, "data");
 fs.mkdirSync(DATA, { recursive: true });
+const DB_FILE = path.join(DATA, "add.state.json");
 const ADMINS = fs.readFileSync(path.join(__dirname, "admin.txt"), "utf8").split(/[\s,]+/).filter(Boolean);
-const OWNER = ADMINS[0];
-const MAXG = 250; // أقصى عدد أعضاء للجروب (للإضافة)
+const MAXG = 250; // أقصى عدد أعضاء للجروب
 
-const DBLACK_MSG = "👁️🪐 𝗗 𝗕𝗟𝗔𝗖𝗞 🪐👁️\n🧿✨ 𝕯 ⚡ 𝕭𝕷𝕬𝕮𝕶 ✨🧿";
-const HELP = [
-  "✦･ﾟ:*✦･ﾟ:* 👑 𝐌𝐘𝐒𝐓𝐈𝐂 𝐁𝐎𝐓 👑 *:･ﾟ✦*:･ﾟ✦",
-  "┏━━━━━━━━━━━━━━━━━━━━━━┓",
-  "┃  👁️ ⟦ 𝐂𝐎𝐌𝐌𝐀𝐍𝐃𝐒 • الأوامر ⟧ 👁️  ┃",
-  "┗━━━━━━━━━━━━━━━━━━━━━━┛",
-  "",
-  "🧿 ꔷ ديبلاك + الوقت + الرسالة 🪐",
-  "   ⤷ ديبلاك 50ث مرحبا  ⟶ ثابت كل 50 ثانية",
-  "   ⤷ ديبلاك 1ث 4ث مرحبا  ⟶ عشوائي بين 1-4 ثواني",
-  "   ⤷ ديبلاك 1د 2د مرحبا  ⟶ عشوائي بين دقيقة ودقيقتين",
-  "   ⤷ ديبلاك ايقاف  ⟶ إيقافها ⛔",
-  "",
-  "👁️ ꔷ اسم + الاسم  ⟶ قفل اسم الجروب 🔒",
-  "   ⤷ كل بوت في سطر: بوت 1 ياخذ الأول، بوت 2 الثاني...",
-  "👁️ ꔷ فتح اسم  ⟶ فك القفل عن الكل 🔓",
-  "👁️ ꔷ فتح اسم 1  ⟶ فك القفل عن البوت 1 فقط 🔓",
-  "",
-  "🪐 ꔷ كنية + الكنية  ⟶ قفل كل الكنيات 🔒",
-  "🪐 ꔷ فتح كنية  ⟶ فك قفل الكنيات 🔓",
-  "🧹 ꔷ مسح كنية  ⟶ يمسح كنية من عنده كنية فقط",
-  "",
-  "➕ ꔷ اضافة + رقم الحساب  ⟶ يضيفه للجروب (وينتظر إذا الجروب مليان)",
-  "📌 ꔷ قائمة  ⟶ يعرض المنتظرين للإضافة",
-  "❌ ꔷ الغاء  ⟶ يلغي الانتظار في هذا الجروب",
-  "",
-  "👑 ꔷ ملك  ⟶ رد على رسالة شخص ليصير أدمن في البوت",
-  "🚪 ꔷ سحب ملك  ⟶ رد على رسالته لسحب صلاحياته",
-  "📊 ꔷ حالة  ⟶ يعرض الحسابات الشغالة",
-  "🗑️ ꔷ تفاعل بقلب ❤️ على رسالة البوت  ⟶ يحذفها",
-  "",
-  "✦･ﾟ:*✦･ﾟ:*━━━━━━━━━━*:･ﾟ✦*:･ﾟ✦",
-].join("\n");
-
-const sleep = ms => new Promise(r => setTimeout(r, ms));
-// فاصل بين كل كنية: بين 1 و3 ثواني
-const nickGap = () => 1000 + Math.random() * 2000;
-// يقرأ كنية عضو من معلومات الجروب (يدعم أكثر من شكل للبيانات)
-const nickOf = (i, uid) => {
-  if (!i) return null;
-  const n = i.nicknames;
-  if (Array.isArray(n)) {
-    const f = n.find(x => x && String(x.userID || x.participant_id || x.id) === String(uid));
-    return f ? (f.nickname || "") : "";
-  }
-  if (n && typeof n === "object") return n[uid] || "";
-  return "";
-};
-const fmt = s => s >= 60 ? (s / 60) + "د" : s + "ث";
-const box = (title, lines) => ["✦･ﾟ:*✦･ﾟ:* 👑 " + title + " 👑 *:･ﾟ✦*:･ﾟ✦", "", ...lines, "", "✦･ﾟ:*✦･ﾟ:*━━━━━━━━━━*:･ﾟ✦*:･ﾟ✦"].join("\n");
-const norm = s => (s || "").replace(/[\u200e\u200f\u202a-\u202e\u064B-\u0652\u0640]/g, "").replace(/[أإآ]/g, "ا").replace(/ى/g, "ي").replace(/ديبلاك/g, "دي بلاك").replace(/\s+/g, " ").trim();
 const log = (...a) => console.log(new Date().toLocaleTimeString(), ...a);
-const VERSION = "v6 - + إضافة الأعضاء";
-process.on("uncaughtException", e => log("خطأ:", e.message));
-process.on("unhandledRejection", e => log("خطأ:", e && e.message));
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const em = e => String((e && (e.message || e.error)) || (typeof e === "string" ? e : JSON.stringify(e))).slice(0, 160);
+const norm = s => (s || "").replace(/[\u200e\u200f\u202a-\u202e\u064B-\u0652\u0640]/g, "").replace(/[أإآ]/g, "ا").replace(/ى/g, "ي").replace(/\s+/g, " ").trim();
 
-const MQ = {};
-try {
-  const mqtt = require(require.resolve("mqtt", { paths: [path.dirname(require.resolve("nextgen-fca"))] }));
-  const orig = mqtt.connect;
-  mqtt.connect = function (...a) {
-    const c = orig.apply(this, a);
-    try {
-      const o = a.find(x => x && typeof x === "object") || {};
-      const u = String((c.options && c.options.username) || o.username || "");
-      const m = u.match(/"u":\s*"?(\d+)/);
-      if (m) MQ[m[1]] = c; else MQ.last = c;
-    } catch {}
-    return c;
-  };
-} catch (e) { console.log("mqtt hook failed:", e.message); }
+process.on("uncaughtException", e => log("خطأ:", e && e.message));
+process.on("unhandledRejection", e => log("خطأ:", (e && e.message) || e));
+process.on("exit", code => log("PROCESS EXIT, code:", code));
+process.on("SIGTERM", () => { log("SIGTERM: السيرفر هو اللي وقّف البوت"); process.exit(0); });
 
-const accs = {};
-const stFile = f => path.join(DATA, f + ".state.json");
-const loadSt = f => { try { return JSON.parse(fs.readFileSync(stFile(f))); } catch { return { dblack: {}, name: {}, nick: {} }; } };
-const save = acc => fs.writeFileSync(stFile(acc.file), JSON.stringify(acc.st));
-const clear = (acc, k) => { clearInterval(acc.timers[k]); delete acc.timers[k]; };
-const GRP = {};
-// معرّف الجروب القديم عندو 15 رقم، فما نعتمدوش على الطول: إذا ما عرفناش نعتبرو جروب
-const isGrp = t => (GRP[t] !== undefined ? GRP[t] : true);
-let reqN = 0;
-const typing = (acc, t, on) => {
-  const api = acc.api;
-  const c = MQ[String(api.getCurrentUserID())] || MQ.last;
-  if (c && typeof c.publish === "function") {
-    const inner = JSON.stringify({ thread_key: String(t), is_group_thread: +isGrp(t), is_typing: +on, attribution: 0 });
-    const body = JSON.stringify({ app_id: 2220391788200892, payload: JSON.stringify({ label: 3, payload: inner, version: 5849951561777440 }), request_id: ++reqN, type: 4 });
-    c.publish("/ls_req", body, { qos: 1, retain: false }, e => { if (e) log("typing err:", e.message || e); });
-    return "mqtt";
-  }
-  if (typeof api.sendTypingIndicatorV2 === "function") { const r = api.sendTypingIndicatorV2(on, t, () => {}); if (r && r.catch) r.catch(e => log("typing err:", e.message || e)); return "v2"; }
-  if (/is_typing|sendTyping\b/.test(String(api.sendTypingIndicator))) { api.sendTypingIndicator(on, t, () => {}); return "v2b"; }
-  if (on) acc.endTyping = api.sendTypingIndicator(t, () => {}, isGrp(t));
-  else if (typeof acc.endTyping === "function") acc.endTyping();
-  return "classic";
-};
-const setNameRaw = (acc, t, name, cb) => {
-  const c = (acc.api.__ctx && acc.api.__ctx.mqttClient) || MQ[String(acc.api.getCurrentUserID())] || MQ.last;
-  if (c && typeof c.publish === "function" && c.connected !== false) {
-    const task = { failure_count: null, label: "32", payload: JSON.stringify({ thread_key: String(t), thread_name: name, sync_group: 1 }), queue_name: String(t), task_id: Math.floor(Math.random() * 1000) + (++reqN) };
-    const epoch = parseInt(String((BigInt(Date.now()) << 22n) + BigInt(Math.floor(Math.random() * 4194303))));
-    const body = JSON.stringify({ app_id: "2220391788200892", payload: JSON.stringify({ epoch_id: epoch, tasks: [task], version_id: "7158486590867448" }), request_id: ++reqN, type: 3 });
-    c.publish("/ls_req", body, { qos: 1, retain: false }, e => cb(e || null));
-    return;
-  }
-  acc.api.setTitle(name, t, cb);
-};
-const NAMEWAIT = {};
-const em = e => String((e && (e.message || e.error)) || (typeof e === "string" ? e : JSON.stringify(e))).slice(0, 120);
-const nameMqtt = (acc, t, name, cb) => {
-  const c = (acc.api.__ctx && acc.api.__ctx.mqttClient) || MQ[String(acc.api.getCurrentUserID())] || MQ.last;
-  if (!c || typeof c.publish !== "function") return cb("لا يوجد اتصال MQTT");
-  const task = { failure_count: null, label: "32", payload: JSON.stringify({ thread_key: String(t), thread_name: name, sync_group: 1 }), queue_name: String(t), task_id: Math.floor(Math.random() * 1000) + (++reqN) };
-  const epoch = parseInt(String((BigInt(Date.now()) << 22n) + BigInt(Math.floor(Math.random() * 4194303))));
-  const body = JSON.stringify({ app_id: "2220391788200892", payload: JSON.stringify({ epoch_id: epoch, tasks: [task], version_id: "7158486590867448" }), request_id: ++reqN, type: 3 });
-  c.publish("/ls_req", body, { qos: 1, retain: false }, e => cb(e || null));
-};
-const setNameV = async (acc, t, name) => {
-  const errs = [], key = acc.file + t;
-  const waitEvt = ms => new Promise(res => {
-    const w = { res, name };
-    NAMEWAIT[key] = w;
-    setTimeout(() => { if (NAMEWAIT[key] === w) { delete NAMEWAIT[key]; res(false); } }, ms);
-  });
-  const verify = async w => { if (await w) return true; const i = await getInfo(acc, t); return i ? i.threadName === name : null; };
-  let w = waitEvt(9000);
-  let err = await new Promise(r => { try { nameMqtt(acc, t, name, r); } catch (e) { r(e); } });
-  if (!err) { const v = await verify(w); if (v !== false) return { ok: true }; }
-  errs.push(err ? "mqtt: " + em(err) : "mqtt: لم يتغير");
-  w = waitEvt(9000);
-  err = await new Promise(r => {
-    const to = setTimeout(() => r("انتهت المهلة"), 12000);
-    try { acc.api.setTitle(name, t, e => { clearTimeout(to); r(e || null); }); } catch (e) { clearTimeout(to); r(e); }
-  });
-  if (!err) { const v = await verify(w); if (v !== false) return { ok: true }; }
-  errs.push(err ? "api: " + em(err) : "api: لم يتغير");
-  return { ok: false, err: errs.join(" | ") };
-};
-// ================= الكنيات (نسخة مبسّطة) =================
-const NICKWAIT = {};
-const ownMqtt = acc => {
-  let c = acc.api.__ctx && acc.api.__ctx.mqttClient;
-  if (!c) c = MQ[String(acc.api.getCurrentUserID())];
-  if (!c && Object.keys(accs).length <= 1) c = MQ.last;
-  return c && typeof c.publish === "function" ? c : null;
-};
-// صيغ أمر الكنية (app_id + version_id). فيسبوك يغيّر version_id من وقت لآخر، فنجرّب أكثر من صيغة ونحفظ اللي تخدم
-const NICKCFGS = [
-  { name: "new", app: "2220391788200892", ver: "25399313359669428" },
-  { name: "web", app: "772021112871879", ver: "25399313359669428" },
-  { name: "old", app: "2220391788200892", ver: "7158486590867448" },
-];
-let GOODCFG = null;
-// يرسل أمر تغيير الكنية عبر MQTT وينتظر رد فيسبوك (/ls_resp) حتى 5 ثواني
-const nickMqtt = (acc, t, uid, nick, cfg) => new Promise(res => {
-  const c = ownMqtt(acc);
-  if (!c) return res({ err: "لا يوجد اتصال MQTT" });
-  const rid = Date.now() + (++reqN);
-  const task = { failure_count: null, label: "44", payload: JSON.stringify({ thread_key: String(t), contact_id: String(uid), nickname: nick, sync_group: isGrp(t) ? 1 : 95 }), queue_name: "thread_participant_nickname", task_id: Date.now() + (++reqN) };
-  const body = JSON.stringify({ app_id: cfg.app, payload: JSON.stringify({ tasks: [task], version_id: cfg.ver }), request_id: rid, type: 3 });
-  let done = false, to = null;
-  const h = (topic, msg) => {
-    if (topic !== "/ls_resp") return;
-    try { const j = JSON.parse(msg.toString()); if (String(j.request_id) === String(rid)) fin({ resp: j }); } catch {}
-  };
-  const fin = r => { if (done) return; done = true; clearTimeout(to); try { c.removeListener("message", h); } catch {} res(r); };
-  to = setTimeout(() => fin({ resp: null }), 5000);
-  try { c.on("message", h); c.publish("/ls_req", body, { qos: 1, retain: false }, e => { if (e) fin({ err: em(e) }); }); } catch (e) { fin({ err: em(e) }); }
-});
-// يغيّر كنية عضو ويتأكد منها. يرجّع "" إذا نجح، وإلا نص الخطأ
-const setNick = async (acc, t, uid, nick) => {
-  if (acc.blockUntil && Date.now() < acc.blockUntil) return "موقوف مؤقتاً (حماية من الحظر)";
-  const key = acc.file + t + uid, errs = [];
-  const order = GOODCFG ? [GOODCFG, ...NICKCFGS.filter(x => x !== GOODCFG)] : NICKCFGS;
-  let lastResp = "", tried = 0;
-  for (const cfg of order) {
-    const w = new Promise(r => {
-      const o = { r, nick };
-      NICKWAIT[key] = o;
-      setTimeout(() => { if (NICKWAIT[key] === o) delete NICKWAIT[key]; r(false); }, 5000);
-    });
-    const r = await nickMqtt(acc, t, uid, nick, cfg);
-    if (r.err) { errs.push("mqtt: " + r.err); break; }
-    tried++;
-    if (r.resp) {
-      lastResp = JSON.stringify(r.resp).slice(0, 90);
-      if (!cfg.logged) { cfg.logged = 1; log("ls_resp[" + cfg.name + "]:", JSON.stringify(r.resp).slice(0, 300)); }
-    }
-    let ok = await w;
-    if (!ok) { const i = await getInfo(acc, t); ok = !!(i && nickOf(i, uid) === nick); }
-    if (ok) {
-      if (GOODCFG !== cfg) { GOODCFG = cfg; log("nick cfg works:", cfg.name); }
-      log("nick ok (" + cfg.name + "):", t, uid);
-      return "";
-    }
-  }
-  if (!errs.length) errs.push("mqtt: لم يتأكد التغيير (جرّبت " + tried + " صيغ)" + (lastResp ? " | رد فيسبوك: " + lastResp : ""));
-  const e2 = await new Promise(r => {
-    const to = setTimeout(() => r("انتهت المهلة"), 12000);
-    try { acc.api.changeNickname(nick, t, uid, e => { clearTimeout(to); r(e ? em(e) : ""); }); } catch (e) { clearTimeout(to); r(em(e)); }
-  });
-  if (!e2) { log("nick ok (api):", t, uid); return ""; }
-  errs.push("api: " + (/doesn't exist/.test(e2) ? "الطريقة القديمة غير مدعومة (1357031)" : e2));
-  const m = errs.join(" | ");
-  log("nick err:", t, uid, m);
-  if (/1390008|3252001|too fast|blocked/i.test(m)) acc.blockUntil = Date.now() + 3 * 3600 * 1000;
-  return m;
-};
-const markSeen = (acc, t) => {
-  const api = acc.api, cb = e => { if (e) log("seen err:", e.message || e); };
-  try { if (typeof api.markAsRead === "function") { const r = api.markAsRead(t, true, cb); if (r && r.catch) r.catch(cb); } } catch (e) { cb(e); }
-  try { if (typeof api.markAsSeen === "function") { const r = api.markAsSeen(Date.now(), cb); if (r && r.catch) r.catch(cb); } } catch (e) { cb(e); }
-};
-const say = (acc, t, text, ms = 3000) => new Promise(res => {
-  if (!acc.api) return res();
-  try { const m = typing(acc, t, true); if (!acc.tm) { acc.tm = 1; log("typing mode:", m); } } catch (e) { log("typing err:", e.message); }
-  setTimeout(() => {
-    try { typing(acc, t, false); } catch {}
-    try {
-      acc.api.sendMessage(text, t, (e, info) => {
-        if (e) {
-          log(acc.file, "فشل إرسال رد في الجروب", t, em(e));
-          acc.sf = acc.sf || {};
-          if (OWNER && String(t) !== String(OWNER) && Date.now() - (acc.sf[t] || 0) > 600000) {
-            acc.sf[t] = Date.now();
-            try { acc.api.sendMessage("⚠️ البوت " + acc.file + " استقبل أمرك في الجروب " + t + " لكن ما قدر يرد فيه:\n" + em(e), OWNER, () => {}, undefined, false); } catch {}
-          }
-        }
-        try {
-          if (info && info.messageID) {
-            acc.sent = acc.sent || new Set();
-            acc.sent.add(String(info.messageID));
-            if (acc.sent.size > 500) acc.sent.delete(acc.sent.values().next().value);
-          }
-        } catch {}
-        res();
-      }, undefined, isGrp(t));
-    } catch { res(); }
-  }, ms);
-});
-const getInfo = (acc, t) => new Promise(r => {
-  acc.lastIE = acc.lastIE || {}; acc.ie = acc.ie || {};
-  const errTxt = e => String((e && (e.message || e.error)) || (typeof e === "string" ? e : JSON.stringify(e))).slice(0, 160);
-  let done = false, to = null;
-  const fin = d => { if (!done) { done = true; clearTimeout(to); r(d || null); } };
-  to = setTimeout(() => { acc.lastIE[t] = "انتهت المهلة"; fin(null); }, 15000);
-  const norm2 = d => { if (d && d.threadName === undefined && d.name !== undefined) d.threadName = d.name; return d; };
-  const tryDep = prev => {
-    if (!acc.api || typeof acc.api.getThreadInfoDeprecated !== "function") { acc.lastIE[t] = prev; return fin(null); }
-    try {
-      acc.api.getThreadInfoDeprecated(t, (e2, d2) => {
-        if (e2 || !d2) {
-          acc.lastIE[t] = prev + " | " + errTxt(e2);
-          if (!acc.ie[t]) { acc.ie[t] = 1; log("info err:", t, acc.lastIE[t]); }
-          return fin(null);
-        }
-        fin(norm2(d2));
-      });
-    } catch (e) { acc.lastIE[t] = prev + " | " + errTxt(e); fin(null); }
-  };
-  if (!acc.api) { acc.lastIE[t] = "لا يوجد اتصال"; return fin(null); }
-  try { acc.api.getThreadInfo(t, (e, d) => { if (e || !d) return tryDep(errTxt(e) || "لا بيانات"); fin(norm2(d)); }); }
-  catch (e) { tryDep(errTxt(e)); }
-});
+// ================= الحالة (تُحفظ في ملف) =================
+// db.pending[targetThread] = [{ id, reportTo }]  — id = رقم الحساب المنتظر، reportTo = الجروب اللي يوصله خبر النتيجة
+// db.done = ["targetThread:id", ...]  — اللي انضافوا، باش ما نعاود نحاول فيهم
+// db.tidName = { threadID: "اسم الجروب" }  — ذاكرة أسماء الجروبات، تُستعمل بأمر "تحكم"
+let db = { pending: {}, done: [], tidName: {} };
+try { db = { ...db, ...JSON.parse(fs.readFileSync(DB_FILE, "utf8")) }; } catch (e) {}
+for (const t in db.pending) db.pending[t] = [].concat(db.pending[t]).filter(x => x && x.id);
+const saveDB = () => { try { fs.writeFileSync(DB_FILE, JSON.stringify(db)); } catch (e) { log("save err:", e.message); } };
+const pq = t => [].concat(db.pending[String(t)] || []);
+const cacheName = (t, name) => { if (name) { db.tidName[String(t)] = name; saveDB(); } };
 
-// ================= إضافة الأعضاء (مدموج من بوت 7) =================
-const addDB = acc => {
-  const s = acc.st;
-  s.add = s.add || {};
-  s.add.pending = s.add.pending || {};
-  s.add.done = s.add.done || [];
-  s.add.names = s.add.names || {};
-  return s.add;
-};
-const aq = (acc, t) => [].concat(addDB(acc).pending[t] || []);
-const addFinish = (acc, t, id) => {
-  const d = addDB(acc);
-  d.pending[t] = aq(acc, t).filter(x => x !== id);
-  if (!d.done.includes(t + ":" + id)) d.done.push(t + ":" + id);
-  if (acc.flying) acc.flying.delete(t + ":" + id);
-  save(acc);
-};
-const addNext = (acc, t, skip = new Set()) => {
-  if (!acc.api) return;
-  if (typeof acc.api.addUserToGroup !== "function") { log(acc.file, "addUserToGroup غير مدعومة في هذي المكتبة"); return; }
-  if (acc.blockUntil && Date.now() < acc.blockUntil) return;
-  acc.flying = acc.flying || new Set();
-  acc.lastTry = acc.lastTry || {};
-  const id = aq(acc, t).find(x => !acc.flying.has(t + ":" + x) && !skip.has(x));
-  if (!id) return;
-  const key = t + ":" + id;
-  acc.flying.add(key);
-  acc.lastTry[t] = Date.now();
+let api = null;
+let blockUntil = 0;
+const flying = new Set();
+const lastIE = {}; // آخر سبب فشل في قراءة معلومات كل جروب (للتشخيص)
+const tnFetching = new Set(); // جروبات قيد جلب اسمها الآن (لمنع التكرار)
+
+// ================= أدوات أساسية =================
+function say(t, text) {
+  if (!api || !t) return Promise.resolve();
+  return new Promise(res => {
+    try {
+      api.sendMessage(text, t, e => { if (e) log("send error in", t, ":", em(e)); res(); });
+    } catch (e) { log("send exception:", e.message); res(); }
+  });
+}
+
+function getInfo(t) {
+  return new Promise(r => {
+    if (!api) { lastIE[t] = "لا يوجد اتصال"; return r(null); }
+    let done = false, to = null;
+    const fin = d => {
+      if (done) return;
+      done = true; clearTimeout(to);
+      if (d && (d.threadName || d.name)) cacheName(t, d.threadName || d.name);
+      r(d || null);
+    };
+    to = setTimeout(() => { lastIE[t] = "انتهت المهلة"; fin(null); }, 15000);
+    const tryDep = prev => {
+      if (typeof api.getThreadInfoDeprecated !== "function") { lastIE[t] = prev; return fin(null); }
+      try {
+        api.getThreadInfoDeprecated(t, (e2, d2) => {
+          if (e2 || !d2) { lastIE[t] = prev + " | " + em(e2); return fin(null); }
+          fin(d2);
+        });
+      } catch (e) { lastIE[t] = prev + " | " + em(e); fin(null); }
+    };
+    try { api.getThreadInfo(t, (e, d) => { if (e || !d) return tryDep(em(e) || "لا بيانات"); fin(d); }); }
+    catch (e) { tryDep(em(e)); }
+  });
+}
+
+// يلقى رقم الجروب من اسمه (من ذاكرة الأسماء)، أو يستعمل الرقم مباشرة لو كتبته
+function findThreadByName(target) {
+  if (/^\d{5,}$/.test(target)) return [String(target)];
+  const key = norm(target);
+  const entries = Object.entries(db.tidName);
+  let exact = entries.filter(([id, n]) => norm(n) === key).map(([id]) => id);
+  if (exact.length) return exact;
+  return entries.filter(([id, n]) => norm(n).includes(key) || key.includes(norm(n))).map(([id]) => id);
+}
+
+// باش ما نضيعش وقت: نحاول نعرف اسم أي جروب يوصلنا منه كلام، أول ما نشوفو (باش "تحكم" يلقاه بعدين)
+function learnThreadName(t) {
+  const tid = String(t);
+  if (db.tidName[tid] || tnFetching.has(tid)) return;
+  tnFetching.add(tid);
+  getInfo(tid).finally(() => tnFetching.delete(tid));
+}
+
+// ================= منطق الإضافة =================
+function addFinish(target, id) {
+  const list = pq(target);
+  const entry = list.find(x => x.id === id);
+  db.pending[target] = list.filter(x => x.id !== id);
+  if (!db.done.includes(target + ":" + id)) db.done.push(target + ":" + id);
+  flying.delete(target + ":" + id);
+  saveDB();
+  if (entry) say(entry.reportTo, "✅ تمت الإضافة " + id + " في " + (db.tidName[target] || target));
+  // بمجرد ما يخلص مكان، نحاول نكمل القائمة فوراً بلا أي تأخير
+  addNext(target);
+}
+
+function addNext(target, skip = new Set()) {
+  if (!api) return;
+  if (typeof api.addUserToGroup !== "function") { log("addUserToGroup غير مدعومة في هذي المكتبة"); return; }
+  if (blockUntil && Date.now() < blockUntil) return;
+  const list = pq(target);
+  const entry = list.find(x => !flying.has(target + ":" + x.id) && !skip.has(x.id));
+  if (!entry) return;
+  const key = target + ":" + entry.id;
+  flying.add(key);
   const t0 = Date.now();
   try {
-    acc.api.addUserToGroup(id, t, e => {
-      log(acc.file, "add", id, e ? "فشل" : "أُرسل", Date.now() - t0, "ms");
+    api.addUserToGroup(entry.id, target, e => {
+      log("add", entry.id, "->", target, e ? "فشل" : "أُرسل", Date.now() - t0, "ms");
       if (e) {
         const m = em(e);
-        log(acc.file, "add err:", m);
-        acc.flying.delete(key);
-        if (/1390008|3252001|too fast|blocked/i.test(m)) { acc.blockUntil = Date.now() + 3 * 3600 * 1000; return; }
-        return addNext(acc, t, skip.add(id));
+        log("add err:", m);
+        flying.delete(key);
+        if (/1390008|3252001|too fast|blocked/i.test(m)) {
+          blockUntil = Date.now() + 3 * 3600 * 1000;
+          say(entry.reportTo, "⛔ توقفت الإضافة مؤقتاً (حماية من حظر فيسبوك)، تكمل تلقائياً بعد حوالي 3 ساعات");
+          return;
+        }
+        return addNext(target, skip.add(entry.id));
       }
+      // ننتظر شوي باش نشوف واش دخل فعلاً، وإلا نخبر إنه باقي معلّق
       setTimeout(() => {
-        acc.flying.delete(key);
-        if (aq(acc, t).includes(id)) say(acc, t, "⚠️ ما دخل، باقي في الانتظار " + id, 500);
+        flying.delete(key);
+        if (pq(target).some(x => x.id === entry.id)) say(entry.reportTo, "⚠️ " + entry.id + " ما دخل بعد (يمكن يحتاج موافقة)، باقي في الانتظار");
       }, 5000);
     });
-  } catch (e) { acc.flying.delete(key); log(acc.file, "add exception:", em(e)); }
-};
-// فحص كل 30 ثانية: هل دخل المنتظرون؟ وهل في مكان فاضي؟
-const startAdd = acc => {
-  clear(acc, "add");
-  acc.timers["add"] = setInterval(() => {
-    if (!acc.api) return;
-    const d = addDB(acc);
-    for (const t of Object.keys(d.pending)) {
-      if (!aq(acc, t).length) continue;
-      getInfo(acc, t).then(info => {
-        if (!info || !info.participantIDs) return;
-        const ids = info.participantIDs.map(String);
-        for (const id of aq(acc, t)) if (ids.includes(id)) addFinish(acc, t, id);
-        if (ids.length < MAXG && Date.now() - ((acc.lastTry || {})[t] || 0) > 60000) addNext(acc, t);
+  } catch (e) { flying.delete(key); log("add exception:", em(e)); }
+}
+
+// فحص دوري كل 30 ثانية: شبكة أمان لو فاتنا حدث (دخول/خروج) أو تحرر مكان
+function pollLoop() {
+  setInterval(() => {
+    if (!api) return;
+    for (const target of Object.keys(db.pending)) {
+      if (!pq(target).length) continue;
+      getInfo(target).then(info => {
+        if (!info) return;
+        const ids = (info.participantIDs || []).map(String);
+        for (const entry of pq(target).slice()) if (ids.includes(entry.id)) addFinish(target, entry.id);
+        if (ids.length < MAXG) addNext(target);
       }).catch(() => {});
     }
   }, 30000);
-};
-
-function startDblack(acc, t, now) {
-  clear(acc, "d" + t);
-  const d = acc.st.dblack[t];
-  if (!d || typeof d !== "object") return;
-  const min = d.min || d.sec || 120, max = d.max || d.sec || 120;
-  const next = () => {
-    const wait = min >= max ? min * 1000 : Math.floor(min * 1000 + Math.random() * (max - min) * 1000);
-    acc.timers["d" + t] = setTimeout(() => { say(acc, t, d.msg, 500); next(); }, wait);
-  };
-  if (now) say(acc, t, d.msg);
-  next();
-}
-async function fixName(acc, t) {
-  acc.fx = acc.fx || {};
-  if (acc.fx[t]) { acc.fx[t] = 2; return; }
-  try {
-    do {
-      acc.fx[t] = 1;
-      const want = acc.st.name[t];
-      if (!want || !acc.api) break;
-      const now = Date.now();
-      acc.hist = (acc.hist || []).filter(x => now - x < 60000);
-      acc.h2 = acc.h2 || {}; acc.h2[t] = (acc.h2[t] || []).filter(x => now - x < 60000);
-      if (acc.h2[t].length >= 12) { log("حماية: توقف دقيقتين", t); await sleep(120000); acc.h2[t] = []; }
-      acc.h2[t].push(Date.now());
-      if (acc.hist.length >= 40) { log("حماية الحساب", t); await sleep(60000); }
-      acc.hist.push(Date.now());
-      const r = await setNameV(acc, t, want);
-      if (!r.ok) { log("title err:", t, r.err); await sleep(5000); }
-      await sleep(1500 + Math.random() * 1000);
-    } while (acc.fx[t] === 2);
-  } finally { acc.fx[t] = 0; }
-}
-function startName(acc, t) {
-  clear(acc, "n" + t);
-  acc.gen = acc.gen || {};
-  const my = acc.gen["n" + t] = (acc.gen["n" + t] || 0) + 1;
-  const next = () => {
-    if (acc.gen["n" + t] !== my || !acc.st.name[t]) return;
-    // فحص الاسم كل 2-4 ثواني، وإذا ما تغير ما يصير شيء
-    const wait = 2000 + Math.floor(Math.random() * 2001);
-    acc.timers["n" + t] = setTimeout(async () => {
-      if (acc.gen["n" + t] !== my) return;
-      if (acc.api && acc.st.name[t] && !(acc.fx && acc.fx[t])) {
-        const i = await getInfo(acc, t);
-        if (i && i.threadName !== acc.st.name[t]) fixName(acc, t);
-      }
-      next();
-    }, wait);
-  };
-  next();
-}
-function startNick(acc, t, report) {
-  clear(acc, "k" + t);
-  acc.gen = acc.gen || {}; acc.cool = acc.cool || {};
-  const my = acc.gen["k" + t] = (acc.gen["k" + t] || 0) + 1;
-  const alive = () => acc.gen["k" + t] === my && acc.st.nick[t];
-  (async () => {
-    let first = !!report;
-    while (alive()) {
-      try {
-        if (acc.api && !(acc.blockUntil && Date.now() < acc.blockUntil)) {
-          const info = await getInfo(acc, t);
-          let ok = 0, bad = 0, err = "", streak = 0;
-          if (info) {
-            for (const [uid, nick] of Object.entries(acc.st.nick[t] || {})) {
-              if (!alive()) break;
-              if (nickOf(info, uid) === nick) ok++;
-              else if ((acc.cool[t + uid] || 0) > Date.now()) bad++;
-              else {
-                const e = await setNick(acc, t, uid, nick);
-                if (e) { bad++; streak++; if (!err) err = e; acc.cool[t + uid] = Date.now() + 120000; }
-                else { ok++; streak = 0; acc.cool[t + uid] = Date.now() + 6000; }
-              }
-              if (streak >= 3) break;
-              await sleep(nickGap());
-            }
-          } else if (first) { bad = 1; err = "ما قدرت أقرأ معلومات الجروب: " + ((acc.lastIE && acc.lastIE[t]) || ""); }
-          if (first && alive()) {
-            first = false;
-            say(acc, t, "📊 النتيجة: ✅ " + ok + " من " + (ok + bad) + (bad ? "\n⚠️ فشل " + bad + " — " + err : "") + (streak >= 3 ? "\n⏸ توقفت بعد 3 أخطاء متتالية" : ""), 1500);
-          }
-          if (streak >= 3) await sleep(60000);
-        }
-      } catch (e) { log("nick loop err:", e && e.message); }
-      await sleep(nickGap());
-    }
-  })();
-}
-function restore(acc) {
-  for (const g in (acc.st.grp || {})) GRP[g] = acc.st.grp[g];
-  for (const t in acc.st.dblack) startDblack(acc, t, false);
-  for (const t in acc.st.name) startName(acc, t);
-  for (const t in acc.st.nick) startNick(acc, t);
-  startAdd(acc);
 }
 
-async function handle(acc, ev) {
-  // ---- إضافة الأعضاء: عضو خرج من الجروب ----
+// ================= الأوامر =================
+// target: الجروب اللي تنفّذ فيه الإضافة | reportTo: الجروب اللي توصله كل الردود والنتائج
+async function runCommand(target, reportTo, raw) {
+  const sayR = text => say(reportTo, text);
+  const body = raw.trim();
+  const [cmd, ...rest] = body.split(/\s+/);
+  const c = norm(cmd).replace(/^!/, "");
+  const full = norm(body).replace(/^!/, "");
+  const arg = rest.join(" ");
+
+  if (c === "اضافة") {
+    const id = (arg.match(/(?:id=|^)(\d{6,})/) || [])[1];
+    if (!id) return sayR("أرسل: اضافة رقم الحساب");
+    if (db.done.includes(target + ":" + id)) return sayR("هذا الحساب انضاف من قبل");
+    if (pq(target).some(x => x.id === id)) return sayR("موجود في قائمة الانتظار أصلاً");
+    const info = await getInfo(target);
+    if (!info || !info.participantIDs) return sayR("ما قدرت أقرأ معلومات الجروب ⚠️\n" + (lastIE[target] || ""));
+    const ids = info.participantIDs.map(String);
+    if (ids.includes(id)) return sayR("موجود في القروب أصلاً");
+    db.pending[target] = [...pq(target), { id, reportTo }];
+    saveDB();
+    if (ids.length >= MAXG) { sayR("⏳ القروب مليان، رقمه في قائمة الانتظار: " + pq(target).length); return; }
+    addNext(target);
+    return sayR("⏳ جاري إضافة " + id + " في " + (db.tidName[target] || target));
+  }
+
+  if (full === "قائمة") {
+    const groups = Object.keys(db.pending).filter(g => pq(g).length);
+    if (!groups.length) return sayR("القائمة فاضية");
+    return sayR(groups.map(g => "📌 " + (db.tidName[g] || g) + "\n" + pq(g).map((x, i) => (i + 1) + ". " + x.id).join("\n")).join("\n\n"));
+  }
+
+  if (full === "الغاء") {
+    if (!pq(target).length) return sayR("ما فيه انتظار بهذا الجروب");
+    delete db.pending[target];
+    saveDB();
+    return sayR("تم إلغاء انتظار " + (db.tidName[target] || target));
+  }
+  // أمر غير معروف: نسكت، باش ما نرد على كل كلام عادي
+}
+
+// ================= معالجة الأحداث =================
+async function onEvent(ev) {
+  if (!ev) return;
+
   if (ev.type === "event" && ev.logMessageType === "log:unsubscribe") {
-    const tu = ev.threadID;
+    const target = String(ev.threadID);
     const left = String((ev.logMessageData || {}).leftParticipantFbId);
-    if (aq(acc, tu).length) {
-      log(acc.file, "خرج", left, "من", tu);
-      if (aq(acc, tu).includes(left)) addFinish(acc, tu, left);
-      addNext(acc, tu);
+    log("خرج", left, "من", target);
+    if (pq(target).some(x => x.id === left)) addFinish(target, left);
+    if (pq(target).length) addNext(target); // فوري، بدون أي تأخير
+    return;
+  }
+
+  if (ev.type === "event" && ev.logMessageType === "log:subscribe") {
+    const target = String(ev.threadID);
+    const added = (ev.logMessageData && ev.logMessageData.addedParticipants) || [];
+    for (const p of added) {
+      const pid = String(p.userFbId || p.userID || p.id);
+      if (pq(target).some(x => x.id === pid)) addFinish(target, pid);
     }
     return;
   }
-  // ---- إضافة الأعضاء: طلب صداقة وصل ----
+
   if (ev.type === "friend_request_received") {
-    log(acc.file, "طلب صداقة وصل", ev.actorFbId);
-    if (typeof acc.api.handleFriendRequest !== "function") return log("قبول الصداقة غير مدعوم");
+    log("طلب صداقة وصل", ev.actorFbId);
+    if (typeof api.handleFriendRequest !== "function") return log("قبول الصداقة غير مدعوم");
     setTimeout(() => {
-      try { acc.api.handleFriendRequest(ev.actorFbId, true, x => log(x ? "friend err: " + em(x) : "تم قبول الصداقة")); } catch (e) { log("friend err:", em(e)); }
+      try { api.handleFriendRequest(ev.actorFbId, true, x => log(x ? "friend err: " + em(x) : "تم قبول الصداقة")); }
+      catch (e) { log("friend err:", em(e)); }
     }, 2000 + Math.random() * 3000);
     return;
   }
-  // لما يتزاد البوت لجروب جديد: يبعث رسالة وحدو باش فيسبوك يسجّل الجروب عندو
-  if (ev.type === "event" && ev.logMessageType === "log:subscribe") {
-    const added = (ev.logMessageData && ev.logMessageData.addedParticipants) || [];
-    // ---- إضافة الأعضاء: المنتظر دخل ----
-    for (const p of added) {
-      const pid = String(p.userFbId || p.userID || p.id);
-      if (aq(acc, ev.threadID).includes(pid)) {
-        addFinish(acc, ev.threadID, pid);
-        say(acc, ev.threadID, "✅ تمت الإضافة " + pid, 1000);
-      }
-    }
-    const me = String(acc.api.getCurrentUserID());
-    if (added.some(p => String(p.userFbId || p.userID || p.id) === me)) {
-      log(acc.file, "انضاف لجروب جديد:", ev.threadID);
-      const tj = ev.threadID;
-      setTimeout(() => say(acc, tj, "👋 " + acc.file + " دخل الجروب ✅", 500), 3000 + Math.random() * 4000);
-    }
-    return;
-  }
-  if (ev.type === "event" && ev.logMessageType === "log:thread-name") {
-    const t0 = ev.threadID, want = acc.st.name[t0];
-    const cur = ev.logMessageData && ev.logMessageData.name;
-    { const k = acc.file + t0, w = NAMEWAIT[k]; if (w && (cur === undefined || cur === w.name)) { delete NAMEWAIT[k]; w.res(true); } }
-    if (want && cur !== want && String(ev.author) !== String(acc.api.getCurrentUserID())) {
-      acc.evt = acc.evt || {};
-      if (!acc.evt[t0]) acc.evt[t0] = setTimeout(() => { acc.evt[t0] = null; fixName(acc, t0); }, 3000 + Math.random() * 2000);
-    }
-    return;
-  }
-  if (ev.type === "event" && ev.logMessageType === "log:user-nickname") {
-    const t0 = ev.threadID, d = ev.logMessageData || {};
-    const uid = String(d.participant_id), cur = d.nickname || "";
-    const mine = String(ev.author) === String(acc.api.getCurrentUserID());
-    const w = NICKWAIT[acc.file + t0 + uid];
-    if (w && cur === w.nick) { delete NICKWAIT[acc.file + t0 + uid]; w.r(true); }
-    const m = acc.st.nick[t0];
-    if (m && !mine && m[uid] !== undefined && m[uid] !== cur) {
-      acc.nq = (acc.nq || Promise.resolve()).then(async () => {
-        await sleep(nickGap());
-        if (acc.st.nick[t0]) await setNick(acc, t0, uid, m[uid]);
-      }).catch(() => {});
-    }
-    return;
-  }
-  if (ev.type === "message_reaction") {
-    const ids = [ev.userID, ev.senderID].filter(Boolean).map(String);
-    const rx = String(ev.reaction || "").replace(/\uFE0F/g, "");
-    log("reaction:", rx, "user:", ev.userID, "sender:", ev.senderID, "action:", ev.action);
-    if (ev.action === "remove" || !ids.some(x => ADMINS.includes(x))) return;
-    if (rx !== "❤" && rx !== "♥") return;
-    const botId = String(acc.api.getCurrentUserID());
-    const mid = String(ev.messageID);
-    if ((acc.sent && acc.sent.has(mid)) || ids.includes(botId)) {
-      try {
-        acc.api.unsendMessage(mid, e => {
-          if (e) log("unsend err:", em(e));
-          else if (acc.sent) acc.sent.delete(mid);
-        });
-      } catch (e) { log("unsend err:", e.message); }
-    }
-    return;
-  }
+
   if (ev.type !== "message" && ev.type !== "message_reply") return;
   const raw = (ev.body || "").trim();
   if (!raw) return;
+  const t = String(ev.threadID);
+
   if (norm(raw) === "ايدي") {
-    if (!acc.idt || Date.now() - acc.idt > 10000) {
-      acc.idt = Date.now();
-      say(acc, ev.threadID, "🤖 " + acc.file + " يسمعك ✅\n🆔 رقمك: " + ev.senderID + "\n" + (ADMINS.includes(String(ev.senderID)) ? "👑 أنت أدمن في البوت" : "⛔ رقمك مش موجود في admin.txt (زيدو هناك)") + "\n💬 رقم الجروب: " + ev.threadID, 500);
-    }
-    return;
+    return say(t, "🤖 بوت الإضافة يسمعك ✅\n🆔 رقمك: " + ev.senderID + "\n💬 رقم هذا الجروب: " + t);
   }
+
   if (!ADMINS.includes(String(ev.senderID))) {
-    acc.na = acc.na || {};
-    const kna = ev.threadID + "_" + ev.senderID;
-    if (!acc.na[kna]) { acc.na[kna] = 1; log(acc.file, "رسالة من غير أدمن (تجاهلتها): جروب", ev.threadID, "مرسل", ev.senderID); }
+    log("رسالة من غير أدمن (تجاهلتها): جروب", t, "مرسل", ev.senderID);
     return;
-  }
-  log(acc.file, "أمر وصل: جروب", ev.threadID, JSON.stringify(raw.slice(0, 25)));
-  const t = ev.threadID, full = norm(raw);
-  if (typeof ev.isGroup === "boolean") {
-    GRP[t] = ev.isGroup;
-    acc.st.grp = acc.st.grp || {};
-    if (acc.st.grp[t] !== ev.isGroup) { acc.st.grp[t] = ev.isGroup; save(acc); }
-  }
-  markSeen(acc, t);
-  const [cmd, ...rest] = raw.split(/\s+/);
-  const c = norm(cmd), arg = rest.join(" ");
-  const c2 = c.replace(/^!/, ""), full2 = full.replace(/^!/, "");
-
-  // ---- أوامر الإضافة ----
-  if (c2 === "اضافة") {
-    const id = (arg.match(/(?:id=|^)(\d{6,})/) || [])[1];
-    if (!id) return say(acc, t, "أرسل: اضافة رقم الحساب");
-    const d = addDB(acc);
-    if (d.done.includes(t + ":" + id)) return say(acc, t, "هذا الحساب انضاف من قبل");
-    const info = await getInfo(acc, t);
-    if (!info || !info.participantIDs) return say(acc, t, "ما قدرت أقرأ معلومات الجروب ⚠️\n" + ((acc.lastIE && acc.lastIE[t]) || ""));
-    const ids = info.participantIDs.map(String);
-    if (ids.includes(id)) return say(acc, t, "موجود في القروب");
-    d.names[t] = info.threadName || t;
-    if (!aq(acc, t).includes(id)) d.pending[t] = [...aq(acc, t), id];
-    save(acc);
-    if (ids.length >= MAXG) return say(acc, t, "القروب مليان، في الانتظار: " + aq(acc, t).length);
-    addNext(acc, t);
-    return say(acc, t, "⏳ جاري إضافة " + id + " (في الانتظار: " + aq(acc, t).length + ")", 1500);
-  }
-  if (full2 === "قائمة") {
-    const d = addDB(acc);
-    const list = Object.keys(d.pending).filter(g => aq(acc, g).length)
-      .map(g => "📌 " + (d.names[g] || g) + "\n" + aq(acc, g).map((x, i) => (i + 1) + ". " + x).join("\n"));
-    return say(acc, t, list.join("\n\n") || "القائمة فاضية");
-  }
-  if (full2 === "الغاء") {
-    delete addDB(acc).pending[t];
-    save(acc);
-    return say(acc, t, "تم إلغاء انتظار هذا القروب");
   }
 
-  if (full === "ملك" || full === "سحب ملك") {
-    if (String(ev.senderID) !== OWNER) return;
-    const r = ev.messageReply;
-    if (!r) return say(acc, t, "رد على رسالة الشخص أولاً ↩️");
-    const target = String(r.senderID), on = full === "ملك";
-    if (target === OWNER || target === String(acc.api.getCurrentUserID())) return;
-    const has = ADMINS.includes(target);
-    if (on && has) return say(acc, t, "هو ملك من قبل 👑");
-    if (!on && !has) return say(acc, t, "ما هو ملك أصلا ⚠️");
-    if (on) ADMINS.push(target); else ADMINS.splice(ADMINS.indexOf(target), 1);
-    fs.writeFileSync(path.join(__dirname, "admin.txt"), ADMINS.join("\n") + "\n");
-    return say(acc, t, on ? "مبروك اصبحت ملكا 👑" : "برا يا طيز 🚪");
-  }
-  if (full === "حالة") return say(acc, t, "🪐 حالة الحسابات:\n" + Object.values(accs).map(a => (a.api ? "✅ " : "❌ ") + a.file + (a.api ? "" : " — " + (a.why || "يتصل..."))).join("\n") + "\n🧩 نسخة الكود: " + VERSION);
-  if (full === "مسح كنية") {
-    clear(acc, "k" + t); delete acc.st.nick[t]; save(acc);
-    const i = await getInfo(acc, t);
-    let ids = (i && i.participantIDs) || (ev.participantIDs || []).map(String);
-    if (i) ids = ids.filter(u => nickOf(i, u));
-    if (!ids.length) return say(acc, t, i ? "ما فيه كنيات لمسحها ✅" : "ما قدرت أعرف أعضاء الجروب ⚠️\n" + ((acc.lastIE && acc.lastIE[t]) || ""));
-    say(acc, t, "جاري مسح الكنيات 🧹 (" + ids.length + " عضو)");
-    (async () => {
-      let ok = 0, err = "";
-      for (const u of ids) {
-        const e = await setNick(acc, t, String(u), "");
-        if (!e) ok++; else if (!err) err = e;
-        await sleep(nickGap());
-      }
-      say(acc, t, "تم مسح الكنيات ✅ (" + ok + "/" + ids.length + ")" + (ok < ids.length && err ? "\n⚠️ " + err : ""));
-    })();
-    return;
-  }
-  if (full === "اوامر") return say(acc, t, HELP);
-  const mm = raw.replace(/[\u200e\u200f\u202a-\u202e]/g, "").match(/^د[يى]\s*بلاك(?:\s+([\s\S]*))?$/);
-  if (mm) {
-    const rest = (mm[1] || "").trim();
-    const running = acc.st.dblack[t] && typeof acc.st.dblack[t] === "object";
-    if (norm(rest) === "ايقاف") {
-      if (!running) return say(acc, t, "ديبلاك مش شغال أصلا ⚠️");
-      clear(acc, "d" + t); delete acc.st.dblack[t]; save(acc);
-      return say(acc, t, "تم إيقاف ديبلاك ⛔");
+  learnThreadName(t); // نحفظ اسم هذا الجروب أول ما نشوف رسالة منه، باش "تحكم" يلقاه بالاسم
+
+  // ---- التحكم عن بعد: "تحكم اسم الجروب: الأمر" ----
+  const rc = raw.match(/^تحكم\s+(?:في\s+)?(.+?)\s*:\s*([\s\S]+)$/);
+  if (rc) {
+    const targetName = rc[1].trim(), cmdText = rc[2].trim();
+    const matches = findThreadByName(targetName);
+    if (matches.length === 0) {
+      return say(t, "ما لقيت جروب بهذا الاسم '" + targetName + "' 😕\nاستخدم رقم الجروب (ID) مباشرة، أو خلّي البوت يشوف رسالة واحدة من ذاك الجروب قبل عشان يحفظ اسمه.");
     }
-    if (running) return say(acc, t, "ديبلاك راه يشتغل ✅");
-    const unitRe = "(ثانية|ثواني|ثا|ث|دقيقة|دقائق|دقيقه|دق|د|s|sec|m|min)";
-    const toSec = (n, u) => /^(د|دق|دقيقة|دقائق|دقيقه|m|min)$/i.test(u) ? n * 60 : n;
-    const two = rest.match(new RegExp("^\\s*(\\d+)\\s*" + unitRe + "\\s+(\\d+)\\s*" + unitRe + "(?:\\s+([\\s\\S]*))?$", "i"));
-    const one = rest.match(new RegExp("^\\s*(\\d+)\\s*" + unitRe + "(?:\\s+([\\s\\S]*))?$", "i"));
-    let min = 120, max = 120, msg = rest;
-    if (two) {
-      min = toSec(parseInt(two[1], 10), two[2]);
-      max = toSec(parseInt(two[3], 10), two[4]);
-      if (min > max) { const x = min; min = max; max = x; }
-      msg = (two[5] || "").trim();
-    } else if (one) {
-      min = max = toSec(parseInt(one[1], 10), one[2]);
-      msg = (one[3] || "").trim();
+    if (matches.length > 1) {
+      return say(t, "فيه أكثر من جروب يطابق '" + targetName + "':\n" + matches.map((id, i) => (i + 1) + ". " + (db.tidName[id] || id) + " (" + id + ")").join("\n") + "\nاستخدم رقم الجروب (ID) عشان تحدده بدقة.");
     }
-    if (min < 1) min = 1;
-    if (max < 1) max = 1;
-    if (!msg) return say(acc, t, "اكتب الرسالة بعد الأمر، مثال: ديبلاك 1د 2د رسالتي");
-    acc.st.dblack[t] = { msg, min, max }; save(acc);
-    const gap = min === max ? "كل " + fmt(min) : "عشوائي بين " + fmt(min) + " و " + fmt(max);
-    await say(acc, t, box("𝐃 𝐁𝐋𝐀𝐂𝐊", ["🪐✨ تم تشغيل ديبلاك بنجاح ✨🪐", "⏱️ الفاصل: " + gap, "💬 الرسالة: " + msg.slice(0, 40), "⛔ للإيقاف: ديبلاك ايقاف"]));
-    return startDblack(acc, t, true);
+    const tid = matches[0];
+    log("تحكم عن بعد:", t, "->", tid, ":", cmdText);
+    return runCommand(tid, t, cmdText); // كل الردود ترجع لهذا الجروب (t)، ولا شيء يُكتب في الجروب المستهدف
   }
-  const mo = full.match(/^فتح اسم(?:\s+(\d+))?$/);
-  if (mo) {
-    const myN = parseInt((acc.file.match(/\d+/) || ["1"])[0], 10) || 1;
-    if (mo[1] && parseInt(mo[1], 10) !== myN) return;
-    clear(acc, "n" + t); delete acc.st.name[t]; save(acc);
-    return say(acc, t, mo[1] ? "تم فتح اسم بوت " + myN + " 🔓" : "تم فتح الاسم 🔓");
-  }
-  if (full === "فتح كنية") {
-    clear(acc, "k" + t); delete acc.st.nick[t]; save(acc);
-    return say(acc, t, "تم فتح الكنيات 🔓");
-  }
-  if (c === "اسم" && arg) {
-    const myN = parseInt((acc.file.match(/\d+/) || ["1"])[0], 10) || 1;
-    const body = raw.replace(/^\S+\s*/, "");
-    const mn = body.match(/^([1-5])\s+([\s\S]+)$/);
-    let name;
-    if (mn) {
-      if (parseInt(mn[1], 10) !== myN) return;
-      name = mn[2].trim();
-    } else {
-      const list = body.split(/\n|\|/).map(s => s.trim()).filter(Boolean);
-      name = list[myN - 1] || list[0];
-    }
-    const r = await setNameV(acc, t, name);
-    if (!r.ok) return say(acc, t, "ما قدرت أغير الاسم ⚠️\n" + r.err);
-    acc.st.name[t] = name; save(acc); startName(acc, t);
-    return say(acc, t, box("𝐍𝐀𝐌𝐄 𝐋𝐎𝐂𝐊", ["🔒✨ تم غلق اسم الغروب ✨🔒", "📛 الاسم: " + name, "⏱️ الفاصل: 2 - 4 ث", "🔓 للفتح: فتح اسم"]));
-  }
-  if (c === "كنية") {
-    if (acc.blockUntil && Date.now() < acc.blockUntil) return say(acc, t, "⛔ الكنيات موقوفة مؤقتاً لحماية الحساب من حظر فيسبوك. باقي حوالي " + Math.ceil((acc.blockUntil - Date.now()) / 60000) + " دقيقة");
-    const i = await getInfo(acc, t);
-    let ids = i && i.participantIDs;
-    if (!ids || !ids.length) ids = (ev.participantIDs || []).map(String);
-    if (!ids.length) return say(acc, t, "ما قدرت أعرف أعضاء الجروب ⚠️\n" + ((acc.lastIE && acc.lastIE[t]) || ""));
-    if (!i && !arg) return say(acc, t, "اكتب الكنية بعد الأمر، مثال: كنية سلام");
-    const map = {};
-    for (const u of ids) map[String(u)] = arg || nickOf(i, u) || "";
-    acc.st.nick[t] = map; save(acc);
-    acc.cool = {};
-    await say(acc, t, box("𝐍𝐈𝐂𝐊 𝐋𝐎𝐂𝐊", ["🔒✨ تم غلق الكنيات ✨🔒", "👥 عدد الأعضاء: " + ids.length, "⏱️ الفاصل: 1 - 3 ث", "🔓 للفتح: فتح كنية"]));
-    await sleep(2000);
-    startNick(acc, t, true);
-    return;
-  }
+
+  // ---- أمر مباشر داخل نفس الجروب (بدون تحكم عن بعد) ----
+  return runCommand(t, t, raw);
 }
 
-const normCookies = require("./cookies.js");
+// ================= الاتصال وإعادة المحاولة =================
+function readCookies() {
+  try {
+    const files = fs.readdirSync(DIR).filter(x => x.endsWith(".json"));
+    const f = files.find(x => x === path.basename(__dirname) + ".json") || files[0];
+    if (f) {
+      const p = path.join(DIR, f);
+      return { state: normCookies(fs.readFileSync(p, "utf8")), src: "accounts/" + f, file: p };
+    }
+  } catch (e) { log("accounts read err:", e.message); }
+  return { state: [], src: "لا يوجد ملف كوكيز", file: path.join(DIR, "__missing__.json") };
+}
+const mtimeOf = p => { try { return fs.statSync(p).mtimeMs; } catch (e) { return 0; } };
+
 const WAITS = [60, 300, 900, 3600, 10800];
-async function run(file) {
-  const acc = accs[file] = accs[file] || { file, api: null, st: loadSt(file), timers: {}, fails: 0 };
-  const p = path.join(DIR, file);
+async function main() {
+  pollLoop();
+  let fails = 0;
   while (true) {
-    if (!fs.existsSync(p)) { delete accs[file]; delete started[file]; return; }
-    let mt = 0;
-    try {
-      mt = fs.statSync(p).mtimeMs;
-      const appState = normCookies(fs.readFileSync(p, "utf8"));
-      const names = appState.map(c => c.key);
-      if (!names.includes("c_user") || !names.includes("xs")) {
-        acc.why = "الكوكيز ناقصة (لازم c_user و xs)";
-        log(file, "❌", acc.why);
-        while (fs.existsSync(p) && fs.statSync(p).mtimeMs === mt) await sleep(30000);
-        continue;
-      }
-      acc.api = await new Promise((res, rej) => login({ appState }, (e, a) => e ? rej(e) : res(a)));
-      acc.api.setOptions({ listenEvents: true, selfListen: false, logLevel: "silent", AutoRefreshFbDtsg: false });
-      try { fs.writeFileSync(p, JSON.stringify(acc.api.getAppState())); } catch {}
-      acc.fails = 0; acc.why = "";
-      log(file, "متصل ✅");
-      restore(acc);
-      await new Promise(resolve => {
-        acc.stop = acc.api.listenMqtt((err, ev) => err ? resolve() : handle(acc, ev));
-      });
-      log(file, "انقطع الاتصال، إعادة المحاولة...");
-      acc.api = null;
-      try { acc.stop && acc.stop(); } catch {}
-      await sleep(120000);
+    const ck = readCookies();
+    const names = ck.state.map(x => x.key);
+    log("cookies من", ck.src, ":", ck.state.length, names.join(","));
+    if (!names.includes("c_user") || !names.includes("xs")) {
+      log("❌ الكوكيز ناقصة (لازم c_user و xs). احفظ كوكيز جديدة من اللوحة...");
+      const mt0 = mtimeOf(ck.file), t0 = Date.now();
+      while (mtimeOf(ck.file) === mt0 && Date.now() - t0 < 3600 * 1000) await sleep(20000);
       continue;
-    } catch (e) {
-      acc.api = null; acc.fails = (acc.fails || 0) + 1;
-      const m = String((e && (e.error || e.message)) || e).slice(0, 160);
-      acc.why = /userID|blocked|unknown location|checkpoint/i.test(m) ? "فيسبوك رفض الجلسة (كوكيز منتهية أو تأكيد مطلوب)" : m;
-      log(file, "فشل:", acc.why, "(محاولة " + acc.fails + ")");
-      if (acc.fails >= 3 && /الجلسة/.test(acc.why)) {
-        log(file, "⏸ متوقف: ضع كوكيز جديدة في الملف وسيعيد المحاولة وحده");
-        const t0 = Date.now();
-        while (fs.existsSync(p) && fs.statSync(p).mtimeMs === mt && Date.now() - t0 < 6 * 3600 * 1000) await sleep(30000);
-        acc.fails = 0;
-        continue;
-      }
     }
-    await sleep(WAITS[Math.min(acc.fails, WAITS.length) - 1] * 1000);
+    try {
+      api = await new Promise((res, rej) => login({ appState: ck.state }, (e, a) => (e ? rej(e) : res(a))));
+      api.setOptions({ listenEvents: true, selfListen: false, logLevel: "silent" });
+      try { fs.writeFileSync(ck.file, JSON.stringify(api.getAppState())); } catch (e) {}
+      fails = 0;
+      log("bot ready:", api.getCurrentUserID());
+      let stopFn = null;
+      await new Promise(resolve => {
+        stopFn = api.listenMqtt((err, ev) => {
+          if (err) { log("listen error:", em(err)); return resolve(); }
+          onEvent(ev).catch(e => log("onEvent err:", e.message));
+        });
+      });
+      try { stopFn && stopFn(); } catch (e) {}
+      api = null;
+      log("انقطع الاتصال، إعادة المحاولة بعد دقيقتين...");
+      await sleep(120000);
+    } catch (e) {
+      api = null; fails++;
+      let d; try { d = JSON.stringify(e); } catch (x) { d = String(e); }
+      log("LOGIN FAILED:", em(e), String(d).slice(0, 300), "(محاولة " + fails + ")");
+      await sleep(WAITS[Math.min(fails, WAITS.length) - 1] * 1000);
+    }
   }
 }
-
-const started = {};
-const startAll = () => {
-  try { fs.readdirSync(DIR).filter(f => f.endsWith(".json")).forEach((f, i) => { if (!started[f]) { started[f] = 1; setTimeout(() => run(f), i * 20000); } }); } catch {}
-};
-log("نسخة الكود:", VERSION);
-startAll();
-setInterval(startAll, 60000);
+log("add-bot.js started, node", process.version);
+main();
