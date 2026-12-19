@@ -33,6 +33,8 @@ const HELP = [
   "📌 ꔷ قائمة  ⟶ يعرض المنتظرين للإضافة",
   "❌ ꔷ الغاء  ⟶ يلغي الانتظار في هذا الجروب",
   "",
+  "📡 ꔷ تحكم اسم الجروب: الأمر  ⟶ ينفذ الأمر عن بعد في جروب ثاني (شرح تحت)",
+  "",
   "👑 ꔷ ملك  ⟶ رد على رسالة شخص ليصير أدمن في البوت",
   "🚪 ꔷ سحب ملك  ⟶ رد على رسالته لسحب صلاحياته",
   "📊 ꔷ حالة  ⟶ يعرض الحسابات الشغالة",
@@ -59,7 +61,7 @@ const fmt = s => s >= 60 ? (s / 60) + "د" : s + "ث";
 const box = (title, lines) => ["✦･ﾟ:*✦･ﾟ:* 👑 " + title + " 👑 *:･ﾟ✦*:･ﾟ✦", "", ...lines, "", "✦･ﾟ:*✦･ﾟ:*━━━━━━━━━━*:･ﾟ✦*:･ﾟ✦"].join("\n");
 const norm = s => (s || "").replace(/[\u200e\u200f\u202a-\u202e\u064B-\u0652\u0640]/g, "").replace(/[أإآ]/g, "ا").replace(/ى/g, "ي").replace(/ديبلاك/g, "دي بلاك").replace(/\s+/g, " ").trim();
 const log = (...a) => console.log(new Date().toLocaleTimeString(), ...a);
-const VERSION = "v6 - + إضافة الأعضاء";
+const VERSION = "v7 - + تحكم عن بعد";
 process.on("uncaughtException", e => log("خطأ:", e.message));
 process.on("unhandledRejection", e => log("خطأ:", e && e.message));
 
@@ -103,17 +105,6 @@ const typing = (acc, t, on) => {
   else if (typeof acc.endTyping === "function") acc.endTyping();
   return "classic";
 };
-const setNameRaw = (acc, t, name, cb) => {
-  const c = (acc.api.__ctx && acc.api.__ctx.mqttClient) || MQ[String(acc.api.getCurrentUserID())] || MQ.last;
-  if (c && typeof c.publish === "function" && c.connected !== false) {
-    const task = { failure_count: null, label: "32", payload: JSON.stringify({ thread_key: String(t), thread_name: name, sync_group: 1 }), queue_name: String(t), task_id: Math.floor(Math.random() * 1000) + (++reqN) };
-    const epoch = parseInt(String((BigInt(Date.now()) << 22n) + BigInt(Math.floor(Math.random() * 4194303))));
-    const body = JSON.stringify({ app_id: "2220391788200892", payload: JSON.stringify({ epoch_id: epoch, tasks: [task], version_id: "7158486590867448" }), request_id: ++reqN, type: 3 });
-    c.publish("/ls_req", body, { qos: 1, retain: false }, e => cb(e || null));
-    return;
-  }
-  acc.api.setTitle(name, t, cb);
-};
 const NAMEWAIT = {};
 const em = e => String((e && (e.message || e.error)) || (typeof e === "string" ? e : JSON.stringify(e))).slice(0, 120);
 const nameMqtt = (acc, t, name, cb) => {
@@ -153,14 +144,12 @@ const ownMqtt = acc => {
   if (!c && Object.keys(accs).length <= 1) c = MQ.last;
   return c && typeof c.publish === "function" ? c : null;
 };
-// صيغ أمر الكنية (app_id + version_id). فيسبوك يغيّر version_id من وقت لآخر، فنجرّب أكثر من صيغة ونحفظ اللي تخدم
 const NICKCFGS = [
   { name: "new", app: "2220391788200892", ver: "25399313359669428" },
   { name: "web", app: "772021112871879", ver: "25399313359669428" },
   { name: "old", app: "2220391788200892", ver: "7158486590867448" },
 ];
 let GOODCFG = null;
-// يرسل أمر تغيير الكنية عبر MQTT وينتظر رد فيسبوك (/ls_resp) حتى 5 ثواني
 const nickMqtt = (acc, t, uid, nick, cfg) => new Promise(res => {
   const c = ownMqtt(acc);
   if (!c) return res({ err: "لا يوجد اتصال MQTT" });
@@ -176,7 +165,6 @@ const nickMqtt = (acc, t, uid, nick, cfg) => new Promise(res => {
   to = setTimeout(() => fin({ resp: null }), 5000);
   try { c.on("message", h); c.publish("/ls_req", body, { qos: 1, retain: false }, e => { if (e) fin({ err: em(e) }); }); } catch (e) { fin({ err: em(e) }); }
 });
-// يغيّر كنية عضو ويتأكد منها. يرجّع "" إذا نجح، وإلا نص الخطأ
 const setNick = async (acc, t, uid, nick) => {
   if (acc.blockUntil && Date.now() < acc.blockUntil) return "موقوف مؤقتاً (حماية من الحظر)";
   const key = acc.file + t + uid, errs = [];
@@ -247,11 +235,17 @@ const say = (acc, t, text, ms = 3000) => new Promise(res => {
     } catch { res(); }
   }, ms);
 });
+// يحفظ اسم كل جروب مرّ عليه البوت: threadID -> name، باش أمر "تحكم" يقدر يلقى الجروب بالاسم
+const cacheName = (acc, t, name) => {
+  if (!name) return;
+  acc.tidName = acc.tidName || {};
+  acc.tidName[String(t)] = name;
+};
 const getInfo = (acc, t) => new Promise(r => {
   acc.lastIE = acc.lastIE || {}; acc.ie = acc.ie || {};
   const errTxt = e => String((e && (e.message || e.error)) || (typeof e === "string" ? e : JSON.stringify(e))).slice(0, 160);
   let done = false, to = null;
-  const fin = d => { if (!done) { done = true; clearTimeout(to); r(d || null); } };
+  const fin = d => { if (!done) { done = true; clearTimeout(to); if (d && d.threadName) cacheName(acc, t, d.threadName); r(d || null); } };
   to = setTimeout(() => { acc.lastIE[t] = "انتهت المهلة"; fin(null); }, 15000);
   const norm2 = d => { if (d && d.threadName === undefined && d.name !== undefined) d.threadName = d.name; return d; };
   const tryDep = prev => {
@@ -318,7 +312,6 @@ const addNext = (acc, t, skip = new Set()) => {
     });
   } catch (e) { acc.flying.delete(key); log(acc.file, "add exception:", em(e)); }
 };
-// فحص كل 30 ثانية: هل دخل المنتظرون؟ وهل في مكان فاضي؟
 const startAdd = acc => {
   clear(acc, "add");
   acc.timers["add"] = setInterval(() => {
@@ -375,7 +368,6 @@ function startName(acc, t) {
   const my = acc.gen["n" + t] = (acc.gen["n" + t] || 0) + 1;
   const next = () => {
     if (acc.gen["n" + t] !== my || !acc.st.name[t]) return;
-    // فحص الاسم كل 2-4 ثواني، وإذا ما تغير ما يصير شيء
     const wait = 2000 + Math.floor(Math.random() * 2001);
     acc.timers["n" + t] = setTimeout(async () => {
       if (acc.gen["n" + t] !== my) return;
@@ -433,7 +425,30 @@ function restore(acc) {
   startAdd(acc);
 }
 
-async function handle(acc, ev) {
+// ================= التحكم عن بعد =================
+// يلقى رقم الجروب من اسمه (لو محفوظ بالذاكرة)، أو يستعمل الرقم مباشرة لو كتبته
+function findThreadByName(acc, target) {
+  if (/^\d{5,}$/.test(target)) return [String(target)];
+  const key = norm(target);
+  const names = acc.tidName || {};
+  let exact = Object.entries(names).filter(([id, n]) => norm(n) === key).map(([id]) => id);
+  if (exact.length) return exact;
+  return Object.entries(names).filter(([id, n]) => norm(n).includes(key) || key.includes(norm(n))).map(([id]) => id);
+}
+
+async function handle(acc, ev, _remote) {
+  // يحفظ اسم أي جروب يمر عليه البوت (باش أمر "تحكم" يقدر يلقاه بالاسم لاحقاً)
+  if (ev && ev.threadID && !_remote) {
+    const tid0 = String(ev.threadID);
+    acc.tidName = acc.tidName || {};
+    if (!acc.tidName[tid0]) {
+      acc._tnFetch = acc._tnFetch || new Set();
+      if (!acc._tnFetch.has(tid0)) {
+        acc._tnFetch.add(tid0);
+        getInfo(acc, tid0).finally(() => acc._tnFetch.delete(tid0));
+      }
+    }
+  }
   // ---- إضافة الأعضاء: عضو خرج من الجروب ----
   if (ev.type === "event" && ev.logMessageType === "log:unsubscribe") {
     const tu = ev.threadID;
@@ -454,10 +469,8 @@ async function handle(acc, ev) {
     }, 2000 + Math.random() * 3000);
     return;
   }
-  // لما يتزاد البوت لجروب جديد: يبعث رسالة وحدو باش فيسبوك يسجّل الجروب عندو
   if (ev.type === "event" && ev.logMessageType === "log:subscribe") {
     const added = (ev.logMessageData && ev.logMessageData.addedParticipants) || [];
-    // ---- إضافة الأعضاء: المنتظر دخل ----
     for (const p of added) {
       const pid = String(p.userFbId || p.userID || p.id);
       if (aq(acc, ev.threadID).includes(pid)) {
@@ -477,6 +490,7 @@ async function handle(acc, ev) {
     const t0 = ev.threadID, want = acc.st.name[t0];
     const cur = ev.logMessageData && ev.logMessageData.name;
     { const k = acc.file + t0, w = NAMEWAIT[k]; if (w && (cur === undefined || cur === w.name)) { delete NAMEWAIT[k]; w.res(true); } }
+    if (cur) cacheName(acc, t0, cur);
     if (want && cur !== want && String(ev.author) !== String(acc.api.getCurrentUserID())) {
       acc.evt = acc.evt || {};
       if (!acc.evt[t0]) acc.evt[t0] = setTimeout(() => { acc.evt[t0] = null; fixName(acc, t0); }, 3000 + Math.random() * 2000);
@@ -532,6 +546,27 @@ async function handle(acc, ev) {
     if (!acc.na[kna]) { acc.na[kna] = 1; log(acc.file, "رسالة من غير أدمن (تجاهلتها): جروب", ev.threadID, "مرسل", ev.senderID); }
     return;
   }
+
+  // ---- التحكم عن بعد: "تحكم اسم الجروب: الأمر" ----
+  if (!_remote) {
+    const rc = raw.match(/^تحكم\s+(?:في\s+)?(.+?)\s*:\s*([\s\S]+)$/);
+    if (rc) {
+      const target = rc[1].trim(), cmdText = rc[2].trim();
+      const matches = findThreadByName(acc, target);
+      if (matches.length === 0) {
+        say(acc, ev.threadID, "ما لقيت جروب بهذا الاسم '" + target + "' 😕\nملاحظة: البوت يحتاج يكون شاف رسالة من ذاك الجروب قبل عشان يحفظ اسمه، أو استخدم رقم الجروب (ID) مباشرة بدل الاسم (تقدر تجيبه بكتابة \"ايدي\" داخل ذاك الجروب).");
+        return;
+      }
+      if (matches.length > 1) {
+        say(acc, ev.threadID, "فيه أكثر من جروب يطابق '" + target + "':\n" + matches.map((id, i) => (i + 1) + ". " + ((acc.tidName || {})[id] || id) + " (" + id + ")").join("\n") + "\nاستخدم رقم الجروب (ID) عشان تحدده بدقة.");
+        return;
+      }
+      const tid = matches[0];
+      say(acc, ev.threadID, "📡 تنفيذ عن بعد في " + ((acc.tidName || {})[tid] || target) + ":\n" + cmdText, 300);
+      return handle(acc, { ...ev, threadID: tid, body: cmdText, messageReply: null }, true);
+    }
+  }
+
   log(acc.file, "أمر وصل: جروب", ev.threadID, JSON.stringify(raw.slice(0, 25)));
   const t = ev.threadID, full = norm(raw);
   if (typeof ev.isGroup === "boolean") {
