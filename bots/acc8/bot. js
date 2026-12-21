@@ -118,15 +118,22 @@ async function main() {
     try {
       api = await new Promise((res, rej) => login({ appState: ck.state }, { enableE2EE: true, listenEvents: true, selfListen: true, autoReconnect: true }, (e, a) => (e ? rej(e) : res(a))));
       api.setOptions({ listenEvents: true, selfListen: true, logLevel: "silent" });
+      let e2eeOn = false;
       try {
-        await new Promise(res => api.connectE2EE(e => { if (e) log("❌ E2EE connection failed:", em(e)); else log("🔐 E2EE connected"); res(); }));
-      } catch (e) { log("E2EE exception:", e.message); }
+        const devFile = path.join(DATA, "e2ee_device.json");
+        await Promise.race([
+          api.connectE2EE(devFile),
+          new Promise((_, rej) => setTimeout(() => rej(new Error("E2EE timeout 90s")), 90000))
+        ]);
+        e2eeOn = true;
+        log("🔐 E2EE connected");
+      } catch (e) { log("❌ E2EE connection failed:", em(e)); }
       try { fs.writeFileSync(ck.file, JSON.stringify(api.getAppState())); } catch (e) {}
       fails = 0;
       log("bot ready:", api.getCurrentUserID(), "| أهداف محفوظة:", targets.size);
       let stopFn = null;
       await new Promise(resolve => {
-        stopFn = api.listenMqtt((err, ev) => {
+        stopFn = (e2eeOn && api.listenE2EE ? api.listenE2EE : api.listenMqtt)((err, ev) => {
           if (err) { log("listen error:", em(err)); return resolve(); }
           try { onEvent(ev); } catch (e) { log("onEvent err:", e.message); }
         });
