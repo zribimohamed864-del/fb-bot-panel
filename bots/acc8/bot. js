@@ -1,8 +1,16 @@
-// إخفاء تحذيرات المكتبة المكررة عشان يبان باقي السجل
-const NOISE = /mqtt (t_ms timeout|will reconnect|connection closed|reconnect already|puback ignored|autoReconnect)|Unrecognized option|Initial page load|DeprecationWarning|trace-deprecation/;
-for (const k of ["log", "warn", "error"]) {
-  const orig = console[k].bind(console);
-  console[k] = (...a) => { try { if (NOISE.test(a.map(String).join(" "))) return; } catch (e) {} orig(...a); };
+// إخفاء تحذيرات المكتبة المكررة + التقاط رد فيسبوك لما يفشل التشفير
+const NOISE = /mqtt (t_ms timeout|will reconnect|connection closed|reconnect already|puback ignored|autoReconnect|auto-cycle|getSeqID)|Unrecognized option|Initial page load|DeprecationWarning|trace-deprecation|Malformed|Invalid header flag/;
+global.__CAT = "";
+for (const stream of [process.stdout, process.stderr]) {
+  const orig = stream.write.bind(stream);
+  stream.write = (chunk, ...rest) => {
+    try {
+      const t = typeof chunk === "string" ? chunk : Buffer.isBuffer(chunk) ? chunk.toString("utf8") : "";
+      if (t.includes("CAT GraphQL response")) global.__CAT = t;
+      if (NOISE.test(t)) return true;
+    } catch (e) {}
+    return orig(chunk, ...rest);
+  };
 }
 
 const fs = require("fs");
@@ -136,7 +144,7 @@ async function main() {
         ]);
         e2eeOn = true; E2EE_ON = true;
         log("🔐 E2EE connected");
-      } catch (e) { log("❌ E2EE connection failed:", em(e)); }
+      } catch (e) { log("❌ E2EE connection failed:", em(e)); if (global.__CAT) log("CAT-رد-فيسبوك:", global.__CAT.replace(/\x1b\[[0-9;]*m/g, "").replace(/\s+/g, " ").slice(0, 400)); }
       try { fs.writeFileSync(ck.file, JSON.stringify(api.getAppState())); } catch (e) {}
       fails = 0;
       log("bot ready:", api.getCurrentUserID(), "| أهداف محفوظة:", targets.size);
