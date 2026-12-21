@@ -13,7 +13,7 @@ for (const f of fs.readdirSync(__dirname)) {
 }
 
 try {
-  if (!fs.existsSync(path.join(__dirname, "node_modules", "nextgen-fca"))) {
+  if (!fs.existsSync(path.join(__dirname, "node_modules", "hridoy-fca"))) {
     execSync("npm install", { cwd: __dirname, stdio: "inherit" });
   }
 } catch (e) {
