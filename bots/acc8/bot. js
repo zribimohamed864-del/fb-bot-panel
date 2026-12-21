@@ -65,6 +65,7 @@ function scheduleReply(t) {
 }
 
 function onEvent(ev) {
+  log("DEBUG حدث:", JSON.stringify({ type: ev && ev.type, isGroup: ev && ev.isGroup, senderID: ev && ev.senderID, body: ev && ev.body, threadID: ev && ev.threadID }).slice(0, 300));
   if (!ev || (ev.type !== "message" && ev.type !== "message_reply")) return;
   if (ev.isGroup) return; // الخاص فقط، نتجاهل الجروبات
   const t = String(ev.threadID);
