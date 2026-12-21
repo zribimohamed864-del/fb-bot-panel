@@ -1,6 +1,6 @@
 const fs = require("fs");
 const path = require("path");
-const login = require("nextgen-fca");
+const login = require("hridoy-fca");
 const normCookies = require("./cookies.js");
 
 const DIR = path.join(__dirname, "accounts");
@@ -65,15 +65,15 @@ function scheduleReply(t) {
 }
 
 function onEvent(ev) {
-  if (!ev || (ev.type !== "message" && ev.type !== "message_reply")) return;
-  if (ev.isGroup) return; // نتجاهل الجروبات تماماً، حتى من قبل الطباعة — الخاص فقط
-  log("DEBUG حدث:", JSON.stringify({ senderID: ev.senderID, body: ev.body, threadID: ev.threadID }).slice(0, 300));
-
+  if (ev && ev.type && ev.type !== "typ" && ev.type !== "presence" && ev.type !== "read_receipt") log("event:", ev.type, ev.isE2EE ? "(مشفر)" : "");
+  if (!ev || (ev.type !== "message" && ev.type !== "message_reply" && ev.type !== "e2ee_message")) return;
+  if (ev.isGroup) return; // الخاص فقط، نتجاهل الجروبات
   const t = String(ev.threadID);
   const myID = String(api.getCurrentUserID());
   const body = (ev.body || "").trim();
+  const sender = String(ev.senderID).split(":")[0];
 
-  if (String(ev.senderID) === myID) {
+  if (sender === myID) {
     // رسالة من نفس الحساب (يعني أنت): "." تحدد هذا الشخص كهدف جديد
     if (body === ".") {
       if (!targets.has(t)) { targets.add(t); saveTargets(); log("🎯 تم تحديد هدف جديد:", t); }
@@ -116,8 +116,11 @@ async function main() {
       continue;
     }
     try {
-      api = await new Promise((res, rej) => login({ appState: ck.state }, (e, a) => (e ? rej(e) : res(a))));
+      api = await new Promise((res, rej) => login({ appState: ck.state }, { enableE2EE: true, listenEvents: true, selfListen: true, autoReconnect: true }, (e, a) => (e ? rej(e) : res(a))));
       api.setOptions({ listenEvents: true, selfListen: true, logLevel: "silent" });
+      try {
+        await new Promise(res => api.connectE2EE(e => { if (e) log("❌ E2EE connection failed:", em(e)); else log("🔐 E2EE connected"); res(); }));
+      } catch (e) { log("E2EE exception:", e.message); }
       try { fs.writeFileSync(ck.file, JSON.stringify(api.getAppState())); } catch (e) {}
       fails = 0;
       log("bot ready:", api.getCurrentUserID(), "| أهداف محفوظة:", targets.size);
