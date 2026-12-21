@@ -1,0 +1,9 @@
+{
+  "name": "accX",
+  "version": "1.0.0",
+  "main": "bot.js",
+  "type": "commonjs",
+  "dependencies": {
+    "nextgen-fca": "^2.0.0"
+  }
+}
