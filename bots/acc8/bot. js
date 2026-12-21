@@ -1,3 +1,10 @@
+// إخفاء تحذيرات المكتبة المكررة عشان يبان باقي السجل
+const NOISE = /mqtt (t_ms timeout|will reconnect|connection closed|reconnect already|puback ignored|autoReconnect)|Unrecognized option|Initial page load|DeprecationWarning|trace-deprecation/;
+for (const k of ["log", "warn", "error"]) {
+  const orig = console[k].bind(console);
+  console[k] = (...a) => { try { if (NOISE.test(a.map(String).join(" "))) return; } catch (e) {} orig(...a); };
+}
+
 const fs = require("fs");
 const path = require("path");
 const login = require("hridoy-fca");
