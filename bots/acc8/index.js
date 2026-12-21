@@ -12,12 +12,18 @@ for (const f of fs.readdirSync(__dirname)) {
   }
 }
 
+console.log("package.json موجود؟", fs.existsSync(path.join(__dirname, "package.json")));
 try {
   if (!fs.existsSync(path.join(__dirname, "node_modules", "hridoy-fca"))) {
-    execSync("npm install", { cwd: __dirname, stdio: "inherit" });
+    execSync("npm install --no-audit --no-fund --loglevel=error", { cwd: __dirname, stdio: "pipe" });
+    console.log("npm install: تم");
   }
 } catch (e) {
-  console.log("npm install failed:", e.message);
+  const out = String(e.stderr || "") + String(e.stdout || "");
+  const lines = out.split("\n").filter(l => /error|ENOENT|enoent|git|spawn|path|syscall/i.test(l)).slice(0, 8);
+  console.log("=== NPM FAILED ===");
+  console.log(lines.join("\n") || e.message);
+  console.log("=== END ===");
 }
 
 try {
