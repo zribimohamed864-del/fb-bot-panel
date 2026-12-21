@@ -6,5 +6,8 @@
   "scripts": { "start": "node index.js" },
   "dependencies": {
     "hridoy-fca": "latest"
+  },
+  "overrides": {
+    "fca-unofficial": "npm:fca-unofficial@latest"
   }
 }
