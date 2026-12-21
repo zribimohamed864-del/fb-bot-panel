@@ -42,6 +42,8 @@ const saveTargets = () => { try { fs.writeFileSync(TARGETS_FILE, JSON.stringify(
 const timers = {};
 
 let api = null;
+let E2EE_ON = false;
+setInterval(() => log("💓 الحالة | تشفير:", E2EE_ON ? "متصل" : "غير متصل", "| أهداف:", targets.size), 45000);
 
 function say(t, text) {
   if (!api) return;
@@ -125,7 +127,7 @@ async function main() {
           api.connectE2EE(devFile),
           new Promise((_, rej) => setTimeout(() => rej(new Error("E2EE timeout 90s")), 90000))
         ]);
-        e2eeOn = true;
+        e2eeOn = true; E2EE_ON = true;
         log("🔐 E2EE connected");
       } catch (e) { log("❌ E2EE connection failed:", em(e)); }
       try { fs.writeFileSync(ck.file, JSON.stringify(api.getAppState())); } catch (e) {}
@@ -139,7 +141,7 @@ async function main() {
         });
       });
       try { stopFn && stopFn(); } catch (e) {}
-      api = null;
+      api = null; E2EE_ON = false;
       log("انقطع الاتصال، إعادة المحاولة بعد دقيقتين...");
       await sleep(120000);
     } catch (e) {
