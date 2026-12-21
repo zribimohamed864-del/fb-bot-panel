@@ -1,0 +1,131 @@
+const fs = require("fs");
+const path = require("path");
+const login = require("nextgen-fca");
+const normCookies = require("./cookies.js");
+
+const DIR = path.join(__dirname, "accounts");
+const DATA = path.join(__dirname, "data");
+fs.mkdirSync(DATA, { recursive: true });
+const TARGETS_FILE = path.join(DATA, "targets.json");
+
+const log = (...a) => console.log(new Date().toLocaleTimeString(), ...a);
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const em = e => String((e && (e.message || e.error)) || (typeof e === "string" ? e : JSON.stringify(e))).slice(0, 160);
+
+process.on("uncaughtException", e => log("خطأ:", e && e.message));
+process.on("unhandledRejection", e => log("خطأ:", (e && e.message) || e));
+process.on("exit", code => log("PROCESS EXIT, code:", code));
+process.on("SIGTERM", () => { log("SIGTERM: اللوحة أو السيرفر هو اللي وقّف البوت"); process.exit(0); });
+
+// ================= الإعدادات =================
+const REPLY_DELAY = 60 * 1000;       // دقيقة: يرد بعدها لو الطرف سكت
+const THANKS_DELAY = 11 * 60 * 1000; // 11 دقيقة سكوت بعد الرد: يرسل رسالة الشكر
+const MSG_BUSY = "سلام، أنا مشغول حالياً، بكلمك بعدين.";
+const MSG_THANKS = "شكراً لتفهمك 🙏";
+
+// ================= الأهداف (تُحفظ في ملف، تبقى حتى بعد إعادة التشغيل) =================
+let targets = new Set();
+try { targets = new Set(JSON.parse(fs.readFileSync(TARGETS_FILE, "utf8"))); } catch (e) {}
+const saveTargets = () => { try { fs.writeFileSync(TARGETS_FILE, JSON.stringify([...targets])); } catch (e) { log("save err:", e.message); } };
+
+// threadID -> { replyTimer, thanksTimer }
+const timers = {};
+
+let api = null;
+
+function say(t, text) {
+  if (!api) return;
+  try { api.sendMessage(text, t, e => { if (e) log("send error in", t, ":", em(e)); }); }
+  catch (e) { log("send exception:", e.message); }
+}
+
+// كل رسالة جديدة من الهدف: تلغي عد الشكر (لو شغال)، وتعيد عد دقيقة الرد من الصفر
+function scheduleReply(t) {
+  timers[t] = timers[t] || {};
+  if (timers[t].thanksTimer) { clearTimeout(timers[t].thanksTimer); timers[t].thanksTimer = null; }
+  if (timers[t].replyTimer) clearTimeout(timers[t].replyTimer);
+  timers[t].replyTimer = setTimeout(() => {
+    timers[t].replyTimer = null;
+    say(t, MSG_BUSY);
+    timers[t].thanksTimer = setTimeout(() => {
+      timers[t].thanksTimer = null;
+      say(t, MSG_THANKS);
+    }, THANKS_DELAY);
+  }, REPLY_DELAY);
+}
+
+function onEvent(ev) {
+  if (!ev || (ev.type !== "message" && ev.type !== "message_reply")) return;
+  if (ev.isGroup) return; // الخاص فقط، نتجاهل الجروبات
+  const t = String(ev.threadID);
+  const myID = String(api.getCurrentUserID());
+  const body = (ev.body || "").trim();
+
+  if (String(ev.senderID) === myID) {
+    // رسالة من نفس الحساب (يعني أنت): "." تحدد هذا الشخص كهدف جديد
+    if (body === ".") {
+      if (!targets.has(t)) { targets.add(t); saveTargets(); log("🎯 تم تحديد هدف جديد:", t); }
+      else log("هذا الشخص محدد أصلاً:", t);
+    }
+    return; // أي رسالة ثانية منك تتجاهل، ما تعتبر رسالة من الطرف الآخر
+  }
+
+  if (!targets.has(t)) return; // شخص غير محدد: البوت ما يتدخل إطلاقاً
+  log("رسالة من هدف محدد:", t);
+  scheduleReply(t);
+}
+
+// ================= الكوكيز =================
+function readCookies() {
+  try {
+    const files = fs.readdirSync(DIR).filter(x => x.endsWith(".json"));
+    const f = files.find(x => x === path.basename(__dirname) + ".json") || files[0];
+    if (f) {
+      const p = path.join(DIR, f);
+      return { state: normCookies(fs.readFileSync(p, "utf8")), src: "accounts/" + f, file: p };
+    }
+  } catch (e) { log("accounts read err:", e.message); }
+  return { state: [], src: "لا يوجد ملف كوكيز", file: path.join(DIR, "__missing__.json") };
+}
+const mtimeOf = p => { try { return fs.statSync(p).mtimeMs; } catch (e) { return 0; } };
+
+// ================= الاتصال وإعادة المحاولة =================
+const WAITS = [60, 300, 900, 3600, 10800];
+async function main() {
+  let fails = 0;
+  while (true) {
+    const ck = readCookies();
+    const names = ck.state.map(x => x.key);
+    log("cookies من", ck.src, ":", ck.state.length, names.join(","));
+    if (!names.includes("c_user") || !names.includes("xs")) {
+      log("❌ الكوكيز ناقصة (لازم c_user و xs). احفظ كوكيز جديدة من اللوحة...");
+      const mt0 = mtimeOf(ck.file), t0 = Date.now();
+      while (mtimeOf(ck.file) === mt0 && Date.now() - t0 < 3600 * 1000) await sleep(20000);
+      continue;
+    }
+    try {
+      api = await new Promise((res, rej) => login({ appState: ck.state }, (e, a) => (e ? rej(e) : res(a))));
+      api.setOptions({ listenEvents: true, selfListen: true, logLevel: "silent" });
+      try { fs.writeFileSync(ck.file, JSON.stringify(api.getAppState())); } catch (e) {}
+      fails = 0;
+      log("bot ready:", api.getCurrentUserID(), "| أهداف محفوظة:", targets.size);
+      let stopFn = null;
+      await new Promise(resolve => {
+        stopFn = api.listenMqtt((err, ev) => {
+          if (err) { log("listen error:", em(err)); return resolve(); }
+          try { onEvent(ev); } catch (e) { log("onEvent err:", e.message); }
+        });
+      });
+      try { stopFn && stopFn(); } catch (e) {}
+      api = null;
+      log("انقطع الاتصال، إعادة المحاولة بعد دقيقتين...");
+      await sleep(120000);
+    } catch (e) {
+      api = null; fails++;
+      log("LOGIN FAILED:", em(e), "(محاولة " + fails + ")");
+      await sleep(WAITS[Math.min(fails, WAITS.length) - 1] * 1000);
+    }
+  }
+}
+log("private-busy-bot.js started, node", process.version);
+main();
