@@ -1,9 +1,12 @@
 {
-  "name": "accX",
+  "name": "acc8",
   "version": "1.0.0",
-  "main": "bot.js",
+  "main": "index.js",
   "type": "commonjs",
+  "scripts": {
+    "start": "node index.js"
+  },
   "dependencies": {
-    "nextgen-fca": "^2.0.0"
+    "nextgen-fca": "latest"
   }
 }
