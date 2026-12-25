@@ -33,7 +33,8 @@ const HELP = [
   "📌 ꔷ قائمة  ⟶ يعرض المنتظرين للإضافة",
   "❌ ꔷ الغاء  ⟶ يلغي الانتظار في هذا الجروب",
   "",
-  "📡 ꔷ تحكم اسم الجروب: الأمر  ⟶ ينفذ الأمر عن بعد في جروب ثاني (شرح تحت)",
+  "📡 ꔷ تحكم اسم الجروب: الأمر  ⟶ ينفذ الأمر عن بعد في جروب ثاني",
+  "   ⤷ مع أمر اضافة تحديداً: كل الردود (تم الإضافة...) ترجع لهذا الجروب، ولا شيء يُكتب بالجروب المستهدف",
   "",
   "👑 ꔷ ملك  ⟶ رد على رسالة شخص ليصير أدمن في البوت",
   "🚪 ꔷ سحب ملك  ⟶ رد على رسالته لسحب صلاحياته",
@@ -61,7 +62,7 @@ const fmt = s => s >= 60 ? (s / 60) + "د" : s + "ث";
 const box = (title, lines) => ["✦･ﾟ:*✦･ﾟ:* 👑 " + title + " 👑 *:･ﾟ✦*:･ﾟ✦", "", ...lines, "", "✦･ﾟ:*✦･ﾟ:*━━━━━━━━━━*:･ﾟ✦*:･ﾟ✦"].join("\n");
 const norm = s => (s || "").replace(/[\u200e\u200f\u202a-\u202e\u064B-\u0652\u0640]/g, "").replace(/[أإآ]/g, "ا").replace(/ى/g, "ي").replace(/ديبلاك/g, "دي بلاك").replace(/\s+/g, " ").trim();
 const log = (...a) => console.log(new Date().toLocaleTimeString(), ...a);
-const VERSION = "v7 - + تحكم عن بعد";
+const VERSION = "v8 - اضافة: تقرير للغرفة + تعزيز فوري";
 process.on("uncaughtException", e => log("خطأ:", e.message));
 process.on("unhandledRejection", e => log("خطأ:", e && e.message));
 
@@ -266,7 +267,8 @@ const getInfo = (acc, t) => new Promise(r => {
   catch (e) { tryDep(errTxt(e)); }
 });
 
-// ================= إضافة الأعضاء (مدموج من بوت 7) =================
+// ================= إضافة الأعضاء =================
+// كل عنصر في db.pending[t] هو { id, reportTo } — id = رقم الحساب، reportTo = الجروب اللي توصله كل النتائج
 const addDB = acc => {
   const s = acc.st;
   s.add = s.add || {};
@@ -276,21 +278,31 @@ const addDB = acc => {
   return s.add;
 };
 const aq = (acc, t) => [].concat(addDB(acc).pending[t] || []);
+const aid = x => (x && x.id) || x; // توافق مع قوائم قديمة كانت مجرد أرقام
+
 const addFinish = (acc, t, id) => {
   const d = addDB(acc);
-  d.pending[t] = aq(acc, t).filter(x => x !== id);
+  const list = aq(acc, t);
+  const entry = list.find(x => aid(x) === id);
+  d.pending[t] = list.filter(x => aid(x) !== id);
   if (!d.done.includes(t + ":" + id)) d.done.push(t + ":" + id);
   if (acc.flying) acc.flying.delete(t + ":" + id);
   save(acc);
+  const reportTo = (entry && entry.reportTo) || t;
+  say(acc, reportTo, "✅ تمت الإضافة " + id + " في " + ((acc.tidName || {})[t] || d.names[t] || t));
+  addNext(acc, t); // فوري، بدون أي تأخير
 };
+
 const addNext = (acc, t, skip = new Set()) => {
   if (!acc.api) return;
   if (typeof acc.api.addUserToGroup !== "function") { log(acc.file, "addUserToGroup غير مدعومة في هذي المكتبة"); return; }
   if (acc.blockUntil && Date.now() < acc.blockUntil) return;
   acc.flying = acc.flying || new Set();
   acc.lastTry = acc.lastTry || {};
-  const id = aq(acc, t).find(x => !acc.flying.has(t + ":" + x) && !skip.has(x));
-  if (!id) return;
+  const list = aq(acc, t);
+  const entry = list.find(x => !acc.flying.has(t + ":" + aid(x)) && !skip.has(aid(x)));
+  if (!entry) return;
+  const id = aid(entry), reportTo = entry.reportTo || t;
   const key = t + ":" + id;
   acc.flying.add(key);
   acc.lastTry[t] = Date.now();
@@ -302,12 +314,18 @@ const addNext = (acc, t, skip = new Set()) => {
         const m = em(e);
         log(acc.file, "add err:", m);
         acc.flying.delete(key);
-        if (/1390008|3252001|too fast|blocked/i.test(m)) { acc.blockUntil = Date.now() + 3 * 3600 * 1000; return; }
+        if (/1390008|3252001|too fast|blocked/i.test(m)) {
+          acc.blockUntil = Date.now() + 3 * 3600 * 1000;
+          say(acc, reportTo, "⛔ توقفت الإضافة مؤقتاً (حماية من حظر فيسبوك)، تكمل تلقائياً بعد حوالي 3 ساعات");
+          return;
+        }
         return addNext(acc, t, skip.add(id));
       }
+      // ما نستناوش حدث خروج ولا الفحص الدوري: نحاول نكمل القائمة فوراً
+      addNext(acc, t);
       setTimeout(() => {
         acc.flying.delete(key);
-        if (aq(acc, t).includes(id)) say(acc, t, "⚠️ ما دخل، باقي في الانتظار " + id, 500);
+        if (aq(acc, t).some(x => aid(x) === id)) say(acc, reportTo, "⚠️ " + id + " ما دخل بعد (يمكن يحتاج موافقة)، باقي في الانتظار");
       }, 5000);
     });
   } catch (e) { acc.flying.delete(key); log(acc.file, "add exception:", em(e)); }
@@ -322,7 +340,7 @@ const startAdd = acc => {
       getInfo(acc, t).then(info => {
         if (!info || !info.participantIDs) return;
         const ids = info.participantIDs.map(String);
-        for (const id of aq(acc, t)) if (ids.includes(id)) addFinish(acc, t, id);
+        for (const entry of aq(acc, t).slice()) { const id = aid(entry); if (ids.includes(id)) addFinish(acc, t, id); }
         if (ids.length < MAXG && Date.now() - ((acc.lastTry || {})[t] || 0) > 60000) addNext(acc, t);
       }).catch(() => {});
     }
@@ -449,15 +467,12 @@ async function handle(acc, ev, _remote) {
       }
     }
   }
-  // ---- إضافة الأعضاء: عضو خرج من الجروب ----
+  // ---- إضافة الأعضاء: عضو خرج من الجروب (أي شخص، باش نكمل القائمة فوراً لو تفتح مكان) ----
   if (ev.type === "event" && ev.logMessageType === "log:unsubscribe") {
     const tu = ev.threadID;
     const left = String((ev.logMessageData || {}).leftParticipantFbId);
-    if (aq(acc, tu).length) {
-      log(acc.file, "خرج", left, "من", tu);
-      if (aq(acc, tu).includes(left)) addFinish(acc, tu, left);
-      addNext(acc, tu);
-    }
+    if (aq(acc, tu).some(x => aid(x) === left)) addFinish(acc, tu, left);
+    if (aq(acc, tu).length) { log(acc.file, "خرج", left, "من", tu, "— نحاول نكمل القائمة فوراً"); addNext(acc, tu); }
     return;
   }
   // ---- إضافة الأعضاء: طلب صداقة وصل ----
@@ -471,12 +486,10 @@ async function handle(acc, ev, _remote) {
   }
   if (ev.type === "event" && ev.logMessageType === "log:subscribe") {
     const added = (ev.logMessageData && ev.logMessageData.addedParticipants) || [];
+    // ملاحظة: إشعار "تمت الإضافة" يصدر من addFinish نفسها (باش يوصل لمكان reportTo الصحيح)
     for (const p of added) {
       const pid = String(p.userFbId || p.userID || p.id);
-      if (aq(acc, ev.threadID).includes(pid)) {
-        addFinish(acc, ev.threadID, pid);
-        say(acc, ev.threadID, "✅ تمت الإضافة " + pid, 1000);
-      }
+      if (aq(acc, ev.threadID).some(x => aid(x) === pid)) addFinish(acc, ev.threadID, pid);
     }
     const me = String(acc.api.getCurrentUserID());
     if (added.some(p => String(p.userFbId || p.userID || p.id) === me)) {
@@ -563,7 +576,8 @@ async function handle(acc, ev, _remote) {
       }
       const tid = matches[0];
       say(acc, ev.threadID, "📡 تنفيذ عن بعد في " + ((acc.tidName || {})[tid] || target) + ":\n" + cmdText, 300);
-      return handle(acc, { ...ev, threadID: tid, body: cmdText, messageReply: null }, true);
+      // _reportTo = الجروب اللي كتبت فيه "تحكم"، باش أوامر الإضافة ترد هنا ومش بالجروب المستهدف
+      return handle(acc, { ...ev, threadID: tid, body: cmdText, messageReply: null, _reportTo: ev.threadID }, true);
     }
   }
 
@@ -579,33 +593,35 @@ async function handle(acc, ev, _remote) {
   const c = norm(cmd), arg = rest.join(" ");
   const c2 = c.replace(/^!/, ""), full2 = full.replace(/^!/, "");
 
-  // ---- أوامر الإضافة ----
+  // ---- أوامر الإضافة: كل الردود تروح لـ reportTo (= t في الاستخدام المباشر، أو جروب التحكم لو عن بعد) ----
+  const reportTo = ev._reportTo || t;
   if (c2 === "اضافة") {
     const id = (arg.match(/(?:id=|^)(\d{6,})/) || [])[1];
-    if (!id) return say(acc, t, "أرسل: اضافة رقم الحساب");
+    if (!id) return say(acc, reportTo, "أرسل: اضافة رقم الحساب");
     const d = addDB(acc);
-    if (d.done.includes(t + ":" + id)) return say(acc, t, "هذا الحساب انضاف من قبل");
+    if (d.done.includes(t + ":" + id)) return say(acc, reportTo, "هذا الحساب انضاف من قبل");
+    if (aq(acc, t).some(x => aid(x) === id)) return say(acc, reportTo, "موجود في قائمة الانتظار أصلاً");
     const info = await getInfo(acc, t);
-    if (!info || !info.participantIDs) return say(acc, t, "ما قدرت أقرأ معلومات الجروب ⚠️\n" + ((acc.lastIE && acc.lastIE[t]) || ""));
+    if (!info || !info.participantIDs) return say(acc, reportTo, "ما قدرت أقرأ معلومات الجروب ⚠️\n" + ((acc.lastIE && acc.lastIE[t]) || ""));
     const ids = info.participantIDs.map(String);
-    if (ids.includes(id)) return say(acc, t, "موجود في القروب");
+    if (ids.includes(id)) return say(acc, reportTo, "موجود في القروب أصلاً");
     d.names[t] = info.threadName || t;
-    if (!aq(acc, t).includes(id)) d.pending[t] = [...aq(acc, t), id];
+    d.pending[t] = [...aq(acc, t), { id, reportTo }];
     save(acc);
-    if (ids.length >= MAXG) return say(acc, t, "القروب مليان، في الانتظار: " + aq(acc, t).length);
+    if (ids.length >= MAXG) return say(acc, reportTo, "⏳ القروب مليان، في الانتظار: " + aq(acc, t).length);
     addNext(acc, t);
-    return say(acc, t, "⏳ جاري إضافة " + id + " (في الانتظار: " + aq(acc, t).length + ")", 1500);
+    return say(acc, reportTo, "⏳ جاري إضافة " + id + " في " + (info.threadName || t));
   }
   if (full2 === "قائمة") {
     const d = addDB(acc);
     const list = Object.keys(d.pending).filter(g => aq(acc, g).length)
-      .map(g => "📌 " + (d.names[g] || g) + "\n" + aq(acc, g).map((x, i) => (i + 1) + ". " + x).join("\n"));
-    return say(acc, t, list.join("\n\n") || "القائمة فاضية");
+      .map(g => "📌 " + (d.names[g] || g) + "\n" + aq(acc, g).map((x, i) => (i + 1) + ". " + aid(x)).join("\n"));
+    return say(acc, reportTo, list.join("\n\n") || "القائمة فاضية");
   }
   if (full2 === "الغاء") {
     delete addDB(acc).pending[t];
     save(acc);
-    return say(acc, t, "تم إلغاء انتظار هذا القروب");
+    return say(acc, reportTo, "تم إلغاء انتظار هذا القروب");
   }
 
   if (full === "ملك" || full === "سحب ملك") {
